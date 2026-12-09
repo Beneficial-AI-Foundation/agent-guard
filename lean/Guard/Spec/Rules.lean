@@ -169,4 +169,20 @@ structure Policy where
 def Policy.top (p : Policy) : Label :=
   p.labelCount - 1
 
+/-- **A policy that makes sense.** There is at least one label, and every label
+a resource or a flat connection names is one of them.
+
+Without this, "the highest label" means nothing: a policy with no labels at all
+has `top = 0`, so reading an unnameable resource would come out *below* a
+resource declared at 5 rather than above everything. `Guard.Wire.Validate`
+rejects such a policy, so the specs that need it are about policies the worker
+will actually accept. -/
+structure PolicyWF (p : Policy) : Prop where
+  /-- At least one label, so `top` is a real label. -/
+  pos : 0 < p.labelCount
+  /-- Every resource label is in range. -/
+  res : ∀ r ∈ p.resources, r.label < p.labelCount
+  /-- Every flat connection's label is in range. -/
+  flat : ∀ sv ∈ p.servers, ∀ l, sv.resource = some (.flat l) → l < p.labelCount
+
 end Guard

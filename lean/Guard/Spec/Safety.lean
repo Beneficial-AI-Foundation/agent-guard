@@ -17,19 +17,59 @@ call actually ran. `List.Pairwise R l` means `R e₁ e₂` for every `e₁` that
 
 namespace Guard
 
-/-- **The matcher that runs equals the spec.** Every other part of the decision
-runs the spec's own definitions, so this is the whole of `Impl = Spec`. -/
+/-! ## What a call reads and writes
+
+The specs below talk about the label a call reads, the label it writes to,
+whether it may bring back outsider text, and whether it is high impact. Those
+are facts about the **policy**: the first rule that matches the call, that
+rule's `effect`, `source` and `impact`, and the label the `resources` give the
+thing the call names.
+
+They deliberately do not read `Decision.cls`, the summary `step` attaches to its
+own answer. A spec written against `cls` lets the decision engine mark its own
+work: a `classify` reporting no destinations, read level 0 and nothing untrusted
+for every call would satisfy it while allowing a private read and a public write
+in the same session. Stating the properties against `firstMatch` and the labels
+makes the engine answer to the rule file instead. -/
+
+/-- The rule that decides `c` — the first one that matches — says `P`. -/
+def HasRule (p : Policy) (c : ToolCall) (P : Rule → Prop) : Prop :=
+  ∃ i r, firstMatch p p.rules c = some (i, r) ∧ P r
+
+/-- `c` reads, and `l` is the label of what it reads. -/
+def ReadsAt (p : Policy) (c : ToolCall) (l : Label) : Prop :=
+  HasRule p c (fun r => r.effect.reads = true) ∧ l = readLabel p c
+
+/-- `c` writes, and `l` is the label of the place it writes to. -/
+def WritesAt (p : Policy) (c : ToolCall) (l : Label) : Prop :=
+  HasRule p c (fun r => r.effect.writes = true) ∧ l = writeLabel p c
+
+/-- `c` may bring back text from outsiders (`source: untrusted`). -/
+def Outsider (p : Policy) (c : ToolCall) : Prop :=
+  HasRule p c (fun r => r.untrusted = true)
+
+/-- `c` is high impact (`impact: high`). -/
+def HighImpact (p : Policy) (c : ToolCall) : Prop :=
+  HasRule p c (fun r => r.highImpact = true)
+
+/-! ## The decision -/
+
+/-- **The matcher that runs equals the spec.** It is the one part of the
+decision with an implementation of its own; everything else in the typed core
+runs the spec's definitions directly. `Wire/` and the Python gateway are
+trusted, not proved. -/
 def ImplEqSpec : Prop :=
   ∀ pat s : String, Impl.glob pat s = true ↔ Glob pat s
 
-/-- **A call is executed only if it was allowed, or asked and approved.** -/
+/-- **A call is executed if and only if it was allowed, or asked and approved.**
+This is the `enforce`-mode run model; forwarding itself is the gateway's job. -/
 def ExecutedOnlyIfAllowed : Prop :=
   ∀ p approve s cs, ∀ e ∈ run p approve s cs,
     e.executed = true ↔
       (e.decision.verdict = .allow ∨
         (e.decision.verdict = .ask ∧ approve e.before e.call = true))
 
-/-- **A call matching no rule is never executed.** -/
+/-- **A call matching no rule is denied and never executed.** -/
 def UnmatchedDenied : Prop :=
   ∀ p approve s cs, ∀ e ∈ run p approve s cs,
     firstMatch p p.rules e.call = none →
@@ -53,6 +93,22 @@ def AllowNeedsAllowRule : Prop :=
   ∀ p approve s cs, ∀ e ∈ run p approve s cs,
     e.decision.verdict = .allow → action p p.rules e.call = .allow
 
+/-- **An allow rule really does allow.** The converse of `AllowNeedsAllowRule`,
+and the only property here that an engine denying every call would fail: a call
+whose first matching rule says allow is allowed, in a session that has not been
+stopped, as long as it does not write below the session's level and is not high
+impact in a session that has read outsider text. Those two conditions are the
+only reasons the rest of this file gives for overriding an allow rule.
+
+Without it, everything else on this page is satisfied by `deny` on everything,
+which is safe and useless. -/
+def SafeAllowAllowed : Prop :=
+  ∀ (p : Policy) (s : Session) (c : ToolCall), s.stopped = false →
+    ∀ i r, firstMatch p p.rules c = some (i, r) → r.action = .allow →
+      (r.effect.writes = true → s.level ≤ writeLabel p c) →
+      (s.tainted = true → r.highImpact = false) →
+      (step p s c).verdict = .allow ∧ (step p s c).cause = .allowed
+
 /-- **No exfiltration.** Nothing goes to a place below what was already read:
 every call that isn't denied (so every call that runs, and every call shown to a
 person) writes only to labels at least the starting level, and at least the
@@ -60,10 +116,10 @@ label of everything read by an earlier call that ran. -/
 def NoExfiltration : Prop :=
   ∀ p approve s cs,
     (∀ e ∈ run p approve s cs, e.decision.verdict ≠ .deny →
-      ∀ d ∈ e.decision.cls.dests, s.level ≤ d) ∧
+      ∀ d, WritesAt p e.call d → s.level ≤ d) ∧
     (run p approve s cs).Pairwise (fun e₁ e₂ =>
       e₁.executed = true → e₂.decision.verdict ≠ .deny →
-        ∀ d ∈ e₂.decision.cls.dests, e₁.decision.cls.readLevel ≤ d)
+        ∀ l d, ReadsAt p e₁.call l → WritesAt p e₂.call d → l ≤ d)
 
 /-- **The session level never goes down**, within a call or from one call to the next. -/
 def LevelMonotone : Prop :=
@@ -77,10 +133,10 @@ without a person. -/
 def NoUntrustedSteering : Prop :=
   ∀ p approve s cs,
     (s.tainted = true → ∀ e ∈ run p approve s cs,
-      e.decision.cls.highImpact = true → e.decision.verdict ≠ .allow) ∧
+      HighImpact p e.call → e.decision.verdict ≠ .allow) ∧
     (run p approve s cs).Pairwise (fun e₁ e₂ =>
-      e₁.executed = true → e₁.decision.cls.untrusted = true →
-        e₂.decision.cls.highImpact = true → e₂.decision.verdict ≠ .allow)
+      e₁.executed = true → Outsider p e₁.call →
+        HighImpact p e₂.call → e₂.decision.verdict ≠ .allow)
 
 /-- **The kill switch.** Once a person has stopped the session, nothing runs:
 no call in the rest of the run is executed, whatever the rules say and whoever
@@ -89,12 +145,19 @@ def KillSwitch : Prop :=
   ∀ p approve s cs, s.stopped = true →
     ∀ e ∈ run p approve s cs, e.executed = false
 
-/-- **A stopped session stays stopped.** The companion to `KillSwitch`: `step`
-never clears the flag, so the property above cannot be escaped part-way through
-a run. -/
+/-- **A stopped session stays stopped.** The companion to `KillSwitch`: nothing
+clears the flag, so the property above cannot be escaped part-way through a run.
+Said of `step` and of absorbing what a call read, not only of the run — a `step`
+that cleared the flag would leave the run unchanged, since a stopped session
+executes nothing and keeps its old state, so checking the run alone says nothing
+about `step`. -/
 def StoppedSticky : Prop :=
-  ∀ p approve s cs, s.stopped = true →
-    ∀ e ∈ run p approve s cs, e.before.stopped = true ∧ e.after.stopped = true
+  (∀ (p : Policy) (s : Session) (c : ToolCall),
+    s.stopped = true → (step p s c).next.stopped = true) ∧
+  (∀ (s : Session) (k : Class), s.stopped = true → (s.absorb k).stopped = true) ∧
+  (∀ p approve s cs, s.stopped = true →
+    ∀ e ∈ run p approve s cs,
+      e.before.stopped = true ∧ e.decision.next.stopped = true ∧ e.after.stopped = true)
 /-! ## Resources
 
 `NoExfiltration` is about the labels a call reads and writes; `resources` is
@@ -107,19 +170,37 @@ def UnlistedServerNamesNothing : Prop :=
   ∀ p c, serverOf p c = none → knownLabel p c = none
 
 /-- **A flat server has exactly its declared label**, whatever the call's
-arguments are: nothing it reads pushes the session above `l`, and it can be
-written to from any session at or below `l`. This is what stops a second
-connection from poisoning the session on its first read. -/
+arguments are: nothing it reads pushes a session at or below `l` above `l`, and
+a session that has read above `l` cannot write to it. This is what stops a
+second connection from poisoning the session on its first read.
+
+The last two parts are about `step`, so the sentence above is a claim about
+decisions rather than about two helper functions. -/
 def FlatServerLabel : Prop :=
-  ∀ p c l, serverResource p c = some (.flat l) →
-    readLabel p c = l ∧ writeLabel p c = l
+  ∀ (p : Policy) (c : ToolCall) (l : Label), serverResource p c = some (.flat l) →
+    readLabel p c = l ∧ writeLabel p c = l ∧
+    (∀ s, s.level ≤ l → (step p s c).next.level ≤ l ∧ (step p s c).cause ≠ .leak) ∧
+    (∀ s, l < s.level → HasRule p c (fun r => r.effect.writes = true) →
+      (step p s c).verdict = .deny)
 
 /-- **An unnameable resource still counts in the safe direction.** Reading it
-is treated as the highest label and writing to it as the lowest, so a server
-the policy says nothing about can never be used to launder data. -/
+is treated as the highest label and writing to it as the lowest — no call reads
+higher and none writes lower — so a server the policy says nothing about can
+never be used to launder data: a session that has read anything cannot write to
+it, and reading it takes the session to the top.
+
+Needs `PolicyWF`. With no labels at all, or a label out of range, "the highest
+label" is not the highest, and an unknown resource would read *below* a
+declared secret. `Guard.Wire.Validate` rejects such a policy. -/
 def UnknownResourceIsSafe : Prop :=
-  ∀ p c, knownLabel p c = none →
-    readLabel p c = p.top ∧ writeLabel p c = 0
+  ∀ p, PolicyWF p → ∀ c, knownLabel p c = none →
+    readLabel p c = p.top ∧ writeLabel p c = 0 ∧
+    (∀ c', readLabel p c' ≤ readLabel p c) ∧
+    (∀ c', writeLabel p c ≤ writeLabel p c') ∧
+    (∀ s, 0 < s.level → HasRule p c (fun r => r.effect.writes = true) →
+      (step p s c).verdict = .deny) ∧
+    (∀ s, HasRule p c (fun r => r.effect.reads = true) → (step p s c).verdict ≠ .deny →
+      p.top ≤ (step p s c).next.level)
 
 /-! ## Capabilities
 
@@ -152,6 +233,6 @@ can't leak data. -/
 def ApprovalCannotLeak : Prop :=
   ∀ p approve s cs, ∀ e ∈ run p approve s cs,
     e.decision.verdict = .ask →
-      ∀ d ∈ e.decision.cls.dests, e.before.level ≤ d
+      ∀ d, WritesAt p e.call d → e.before.level ≤ d
 
 end Guard
