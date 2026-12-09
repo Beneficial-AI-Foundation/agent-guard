@@ -2,7 +2,7 @@
 
 **Point your agents at AgentGuard instead of your tools.** AgentGuard is an MCP gateway between an AI agent and the GitHub MCP server. Every tool call passes through it, and a decision written in **Lean 4, with machine-checked proofs**, answers each one: **allow**, **ask a person**, or **deny**. Every decision is logged for audit.
 
-However the agent is tricked (for example by prompt injection in a GitHub issue), the proved properties hold: a call matching a deny rule never runs; nothing read from a private repository is written to a public one; after reading outsider text, every high-impact action needs a person. [What exactly is proved](docs/proofs.md).
+However the agent is tricked (for example by prompt injection in a GitHub issue), the proved properties hold in `enforce` mode: a call whose first matching rule says deny never runs, and nor does one that matches no rule; nothing read from a private repository is written to a public one; after reading outsider text, every high-impact action needs a person. [What exactly is proved](docs/proofs.md).
 
 > **Status: research prototype.** The Lean core (19 theorems, no `sorry`), the gateway and the GitHub profile are built, and the six stories pass against real GitHub, scripted and with a real agent ([docs/testing.md](docs/testing.md)). Why it's built this way: [docs/design.md](docs/design.md).
 

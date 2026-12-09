@@ -203,6 +203,59 @@ theorem ask_in_template (p : Policy) (c : ToolCall) (r : Rule) (hr : r ∈ front
     (ha : r.Applies p c) : ∃ r ∈ frontierTemplate, r.Applies p c :=
   ⟨r, List.mem_append_right _ hr, ha⟩
 
+/-- **The template is invisible to a connection that declared nothing.** Every
+rule in it selects on a capability, and an unlisted connection has none, so for
+one call the verdict is exactly what it would have been without the template.
+
+For one call. Across a session the template can still change what an undeclared
+connection may do: if it pauses a declared call and a person approves, the
+session absorbs what that call read, and a later call sees the higher level.
+That change is always in the safe direction. -/
+theorem frontierTemplate_transparent_single_call (p : Policy) (rest : List Rule) (c : ToolCall)
+    (hu : serverOf p c = none) :
+    action p (frontierTemplate ++ rest) c = action p rest c := by
+  have hcaps : capsOf p c = [] := unlisted_server_has_no_caps p c hu
+  have hnone : ∀ r ∈ frontierTemplate, ¬ r.Applies p c := by
+    intro r hr ha
+    have hcap : ∃ cp, r.cap = some cp := by
+      simp only [frontierTemplate, frontierDeny, frontierAsk, List.mem_append, List.mem_cons,
+        List.not_mem_nil, or_false] at hr
+      rcases hr with (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) |
+        (rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl | rfl) <;>
+        exact ⟨_, rfl⟩
+    obtain ⟨cp, hcp⟩ := hcap
+    exact capability_needs_declaration p r c cp hcp (by simp [hcaps]) ha
+  have hskip : ∀ (xs : List Rule) (i : Nat), (∀ r ∈ xs, ¬ r.Applies p c) →
+      firstMatchFrom p c i (xs ++ rest) = firstMatchFrom p c (i + xs.length) rest := by
+    intro xs
+    induction xs with
+    | nil => intro i _; simp
+    | cons x xs ih =>
+      intro i hall
+      have hx : ¬ x.Applies p c := hall x (List.mem_cons_self ..)
+      simp only [List.cons_append, firstMatchFrom, hx, ↓reduceIte, List.length_cons]
+      have h1 := ih (i + 1) (fun r hr => hall r (List.mem_cons_of_mem _ hr))
+      have h2 : i + 1 + xs.length = i + (xs.length + 1) := by omega
+      rwa [h2] at h1
+  have hidx : ∀ (rs : List Rule) (i j : Nat),
+      (firstMatchFrom p c i rs).map Prod.snd = (firstMatchFrom p c j rs).map Prod.snd := by
+    intro rs
+    induction rs with
+    | nil => intro _ _; rfl
+    | cons r rs ih =>
+      intro i j
+      by_cases h : r.Applies p c
+      · simp [firstMatchFrom, h]
+      · simp [firstMatchFrom, h, ih (i + 1) (j + 1)]
+  simp only [action, firstMatch]
+  rw [hskip frontierTemplate 0 hnone]
+  have hmap := hidx rest (0 + frontierTemplate.length) 0
+  cases h1 : firstMatchFrom p c (0 + frontierTemplate.length) rest <;>
+    cases h2 : firstMatchFrom p c 0 rest <;>
+    simp_all
+  obtain ⟨_, h⟩ := hmap
+  simp [h]
+
 /-! ## One theorem per capability
 
 Each is stated for every policy, so it says: whatever your connections are, if

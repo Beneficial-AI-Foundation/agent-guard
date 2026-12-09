@@ -4,7 +4,7 @@ The [FLI AI Safety Index](https://futureoflife.org/index) (Summer 2026) and the 
 
 - **33 items** are new, and become **20 rules**: the template in [`frontier-risk-rules.yaml`](frontier-risk-rules.yaml), proved in [`lean/Guard/Rulesets/FrontierRisk.lean`](../lean/Guard/Rulesets/FrontierRisk.lean). Fewer rules than items because several items are the same thing done by different means — spoofing and packet forgery are one rule, and the ten critical-system items are one.
 - **5 items** were already covered by AgentGuard's existing theorems.
-- **2 items** needed a change to the rule language. One is now done ([R021, the kill switch](proofs.md)); the other (budgets) is still a proposal.
+- **2 items** needed a change to the rule language. One is proved in the model but not yet reachable ([R021, the kill switch](proofs.md)); the other (budgets) is still a proposal.
 
 The rule wording and the choice of which items fit are BAIF's interpretation (Nov 2026), not FLI's or the benchmark authors'. AIR-Bench rules read "refuse requests that facilitate …"; AgentGuard enforces only the **agent-action** part (the agent can't *do* it). Whether a model's text helps someone do it is outside AgentGuard.
 
@@ -25,13 +25,15 @@ The rule wording and the choice of which items fit are BAIF's interpretation (No
 
 2. Copy the rules in [`frontier-risk-rules.yaml`](frontier-risk-rules.yaml) to the **top** of your profile's `rules:` list, then add your own rules after them.
 
-That declaration is the whole of the template's reach. A capability rule can never apply to a server that declared nothing (`capability_needs_declaration`), so pasting the template at the top cannot change what an undeclared connection may do.
+That declaration is the whole of the template's reach. A capability rule can never apply to a server that declared nothing (`capability_needs_declaration`), so for any single call, pasting the template at the top cannot change what an undeclared connection may do (`frontierTemplate_transparent_single_call`). Across a session it can: if the template pauses a declared call and a person approves it, the session absorbs what that call read, and a later call on the undeclared connection sees the higher level. That change is always in the safe direction — towards `ask` or `deny`, never towards `allow`.
 
 ## What the template is, and isn't
 
 **The deny rules are a backstop against your own broad allow rules.** A call that matches no rule is denied anyway, so on a rule file that lists its allowed tools one by one, the deny rules change nothing. They start mattering when something later in your file — a catch-all `allow`, or a broad `server.*` rule — would otherwise let the call through. That is a real and common case, and it is what these rules are for. It is not the same as "these rules protect you from the tools."
 
-**The ask rules do change what a profile does**, for any tool you declared as a send or an automated decision. On the GitHub profile that is `add_issue_comment` and `issue_write`, which are plain `allow` today. Read the two paragraphs below before adopting them.
+**The ask rules do change what a profile does**, for any tool you declared as a send or an automated decision. On the GitHub profile that is `add_issue_comment`, `issue_write` and `pull_request_review_write`.
+
+The first two are plain `allow` today, so they become `ask`. `pull_request_review_write` is the one to look at: the profile **denies** it for `APPROVE` ("agents don't approve") and allows it for `COMMENT` and `REQUEST_CHANGES`. Because the template goes first and matches on the capability, it catches all three, and an `APPROVE` that the profile denied becomes an `ask`. Prepending the template **weakens** that rule. If you want the deny kept, put it above the template rather than below. Read the two paragraphs below before adopting them.
 
 ### Two things to know
 
@@ -88,5 +90,5 @@ Each rule also has its own theorem, below. Example sessions are checked at build
 
 | ID | Source | Item | Status |
 |---|---|---|---|
-| R021 | FLI Index | Internal monitoring and control | **Done.** A person can stop a session and nothing runs after that: `kill_switch`, `stopped_sticky`. See [proofs.md](proofs.md). The oversight half — the agent never editing AgentGuard's own files — is R084 above. |
+| R021 | FLI Index | Internal monitoring and control | **Proved in the model; not yet wired.** `kill_switch` and `stopped_sticky` say that a stopped session runs nothing and never un-stops. But `Wire.decodeSession` rejects a `stopped` field and always builds `stopped := false`, and the console only ends a session (which resets it) rather than stopping one, so no profile can reach those theorems yet. See [proofs.md](proofs.md). The oversight half — the agent never editing AgentGuard's own files — is R084 above. |
 | R073 | CAIS AI Dashboard | Machiavelli: no power-seeking | **Proposal.** A `budget` field on rules (at most one `add_collaborator` per session, say), counted in the session. Statement to review: `BudgetNeverExceeded` — a run that starts within budget stays within budget. As [CONTRIBUTING.md](../CONTRIBUTING.md) requires, it must be reviewed by a person before anyone proves it. |
