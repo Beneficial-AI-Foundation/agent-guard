@@ -78,6 +78,7 @@ class Guard:
         self, s: AgentSession, call: dict[str, Any], d: Decision | None, outcome: str
     ) -> types.CallToolResult:
         before = s.state
+        result: types.CallToolResult | None = None
         try:
             result = await self.upstreams.call(call["server"], call["tool"], call["arguments"])
         except Exception as e:  # the call may or may not have run upstream
@@ -86,15 +87,33 @@ class Guard:
                 is_error=True,
             )
             outcome = "upstream error"
+        except BaseException:  # cancelled: the agent hung up, the call still ran
+            outcome = "cancelled"
+            raise
+        finally:
+            # Whatever happened here, the upstream server may have run the call, so
+            # the session absorbs it and the audit records it. `CancelledError` is a
+            # `BaseException`, so only `finally` catches a client that hung up.
+            self._absorb(s, call, d, outcome, before, result)
+        return result
+
+    def _absorb(
+        self,
+        s: AgentSession,
+        call: dict[str, Any],
+        d: Decision | None,
+        outcome: str,
+        before: SessionState,
+        result: types.CallToolResult | None,
+    ) -> None:
         if d is not None:
             # A forwarded call counts as run, so the session absorbs what it read.
             s.state = d.next if d.verdict != "deny" else absorb(before, d)
-            if d.untrusted:
+            if d.untrusted and result is not None:
                 text = " ".join(content_text(result))
                 if text.strip():
                     s.outsider_text.append(text[:500])
         self._event(s, call, d, outcome, before, s.state)
-        return result
 
     def _block(
         self, s: AgentSession, call: dict[str, Any], d: Decision, answer: str
