@@ -168,10 +168,14 @@ def test_try_lists_capability_rules(tmp_path: Path, env: dict[str, str]) -> None
     )
     r = run("try", "--profile", str(folder), env=env)
     assert r.returncode == 0 and "Traceback" not in r.stderr, r.stderr
-    assert "deny if write_data path=**agentguard/**" in r.stdout
-    assert "ask if send_message" in r.stdout
-    # A capability rule may or may not reach a given tool, so it never ends the list.
-    assert "allow (#3)" in r.stdout
+    lines = {ln.split()[0]: ln for ln in r.stdout.splitlines() if ln.startswith("  ") is False}
+    assert "deny [write_data] if path=**agentguard/**" in lines["write_doc"]
+    assert "ask [send_message] (#2)" in lines["publish"]
+    assert lines["read_doc"].endswith("allow (#3)")
+    # A capability rule reaches only the tools the connection declared for it:
+    # delete_doc has neither capability, and no rule names it.
+    assert "DENY (no rule)" in lines["delete_doc"]
+    assert "write_data" not in lines["delete_doc"] and "send_message" not in lines["delete_doc"]
 
 
 def test_unreachable_server_is_one_line(profile: Path, env: dict[str, str]) -> None:

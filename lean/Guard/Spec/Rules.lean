@@ -174,9 +174,12 @@ a resource or a flat connection names is one of them.
 
 Without this, "the highest label" means nothing: a policy with no labels at all
 has `top = 0`, so reading an unnameable resource would come out *below* a
-resource declared at 5 rather than above everything. `Guard.Wire.Validate`
-rejects such a policy, so the specs that need it are about policies the worker
-will actually accept. -/
+resource declared at 5 rather than above everything.
+
+`Guard.Wire.Validate` checks all three when it decodes a rule file, and that is
+the only way a `Policy` reaches the worker — but no theorem says so yet, so for
+now this hypothesis is discharged by reading `Validate.lean` rather than by the
+proof. `DecodePolicyWF` is the statement that would close it. -/
 structure PolicyWF (p : Policy) : Prop where
   /-- At least one label, so `top` is a real label. -/
   pos : 0 < p.labelCount

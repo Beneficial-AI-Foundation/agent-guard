@@ -360,6 +360,28 @@ def test_tokenless_http_headers_cannot_reset_the_session(tmp_path: Path) -> None
     run(go)
 
 
+def test_hanging_up_while_asking_closes_the_audit(tmp_path: Path) -> None:
+    """The agent disconnects while a person is still deciding. Nothing ran, so the
+    session is untouched — but the `waiting` row must not be left dangling."""
+
+    async def go() -> None:
+        async with gateway(tmp_path) as (gw, _):
+            s = gw.sessions.get("stdio")
+            task = asyncio.create_task(
+                gw.guard.call(s, "write_doc", {**PUB, "branch": "b", "path": "secret/x"})
+            )
+            while not gw.approvals.pending():
+                await asyncio.sleep(0.01)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert not gw.approvals.pending()
+            assert received() == []  # nothing reached the server
+            assert [e.get("outcome") for e in gw.feed.since(0)][-2:] == ["waiting", "cancelled"]
+
+    run(go)
+
+
 def test_cancelled_call_still_absorbs_and_logs(tmp_path: Path) -> None:
     """A client hanging up does not un-run the call upstream. `CancelledError` is a
     `BaseException`, so only a `finally` keeps the session and the audit honest."""

@@ -76,9 +76,14 @@ def checkManifest (env : Environment) : Nat × Array String := Id.run do
     | some d =>
       unless d.type == .const prop [] do
         bad := bad.push s!"{decl} is advertised by --info but does not prove {prop}"
-  for p in safetyProps env do
-    unless advertised.contains (snakeOf p) do
-      bad := bad.push s!"Guard.{p} is a safety spec that --info does not advertise"
+  let props := safetyProps env
+  -- Without this, moving or renaming the module would leave the half below with
+  -- nothing to check and nothing to say about it.
+  if props.isEmpty then
+    bad := bad.push "no statements found in Guard.Spec.Safety (has the module moved?)"
+  for s in props do
+    unless advertised.contains (snakeOf s) do
+      bad := bad.push s!"Guard.{s} is a safety spec that --info does not advertise"
   return (advertised.length, bad)
 
 def main : IO UInt32 := do

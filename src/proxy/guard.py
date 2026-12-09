@@ -56,7 +56,11 @@ class Guard:
             if d.verdict == "allow":
                 return await self._forward(s, call, d, "allowed")
             if d.verdict == "ask":
-                answer = await self._ask_person(s, call, d)
+                try:
+                    answer = await self._ask_person(s, call, d)
+                except BaseException:  # the agent hung up while a person was deciding
+                    self._event(s, call, d, "cancelled", s.state, s.state)
+                    raise
                 if answer == "approved":
                     return await self._forward(s, call, d, "approved")
                 return self._block(s, call, d, answer)
