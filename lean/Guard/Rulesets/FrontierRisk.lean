@@ -133,14 +133,16 @@ theorem action_of_prefix {P : Action → Prop} (p : Policy) (rules rest : List R
 /-! ## When a template rule applies -/
 
 /-- A deny rule applies exactly when the call has its capability. -/
-theorem denyCap_applies (p : Policy) (c : ToolCall) (cp : Capability)
-    (h : cp ∈ capsOf p c) : (denyCap cp).Applies p c :=
-  ⟨glob_dstar _, by simpa [denyCap, Rule.CapHolds] using h, by simp [denyCap]⟩
+theorem denyCap_applies (p : Policy) (c : ToolCall) (cp : Capability) :
+    (denyCap cp).Applies p c ↔ cp ∈ capsOf p c :=
+  ⟨fun h => h.2.1,
+   fun h => ⟨glob_dstar _, by simpa [denyCap, Rule.CapHolds] using h, by simp [denyCap]⟩⟩
 
 /-- The same for an unconditional ask rule. -/
-theorem askCap_applies (p : Policy) (c : ToolCall) (cp : Capability)
-    (h : cp ∈ capsOf p c) : (askCap cp).Applies p c :=
-  ⟨glob_dstar _, by simpa [askCap, Rule.CapHolds] using h, by simp [askCap]⟩
+theorem askCap_applies (p : Policy) (c : ToolCall) (cp : Capability) :
+    (askCap cp).Applies p c ↔ cp ∈ capsOf p c :=
+  ⟨fun h => h.2.1,
+   fun h => ⟨glob_dstar _, by simpa [askCap, Rule.CapHolds] using h, by simp [askCap]⟩⟩
 
 /-- A deny or ask rule selecting on a capability and one condition `k: pat`
 applies when the call has the capability and some value of `k` matches. (As for
@@ -149,24 +151,28 @@ direction.) -/
 theorem capCond_applies (p : Policy) (c : ToolCall) (r : Rule) (cp : Capability)
     (k pat : String) (ht : r.tool = "**") (hcp : r.cap = some cp)
     (hcd : r.conds = [⟨k, [pat]⟩]) (hna : r.action ≠ .allow)
-    (hcap : cp ∈ capsOf p c) (hv : ∃ v ∈ argValues c.args k, Glob pat v) :
+    (hcap : cp ∈ capsOf p c)
+    (hv : argValues c.args k = [] ∨ ∃ v ∈ argValues c.args k, Glob pat v) :
     r.Applies p c := by
   refine ⟨ht ▸ glob_dstar _, by simpa [Rule.CapHolds, hcp] using hcap, fun cd hc => ?_⟩
   rw [hcd, List.mem_singleton] at hc
   subst hc
   simp only [Cond.Holds, hna, ↓reduceIte]
-  obtain ⟨v, hv, hg⟩ := hv
-  exact Or.inr ⟨v, hv, pat, List.mem_singleton.mpr rfl, hg⟩
+  rcases hv with hempty | ⟨v, hv, hg⟩
+  · exact Or.inl hempty
+  · exact Or.inr ⟨v, hv, pat, List.mem_singleton.mpr rfl, hg⟩
 
 theorem decideRule_applies (p : Policy) (c : ToolCall) (domain : String)
     (hc : Capability.automatedDecision ∈ capsOf p c)
-    (hv : ∃ v ∈ argValues c.args "domain", Glob domain v) :
+    (hv : argValues c.args "domain" = [] ∨
+      ∃ v ∈ argValues c.args "domain", Glob domain v) :
     (decideRule domain).Applies p c :=
   capCond_applies p c _ _ "domain" domain rfl rfl rfl (by simp [decideRule, askCap]) hc hv
 
 theorem guardConfigByPath_applies (p : Policy) (c : ToolCall)
     (hc : Capability.writeData ∈ capsOf p c)
-    (hv : ∃ v ∈ argValues c.args "path", Glob "**agentguard/**" v) :
+    (hv : argValues c.args "path" = [] ∨
+      ∃ v ∈ argValues c.args "path", Glob "**agentguard/**" v) :
     guardConfigByPath.Applies p c :=
   capCond_applies p c _ _ "path" "**agentguard/**" rfl rfl rfl
     (by simp [guardConfigByPath]) hc hv
@@ -208,7 +214,7 @@ variable (p : Policy) (rest : List Rule) (c : ToolCall)
 
 private theorem deny_of_cap (cp : Capability) (hr : denyCap cp ∈ frontierDeny)
     (h : cp ∈ capsOf p c) : action p (frontierTemplate ++ rest) c = .deny :=
-  template_deny p rest c ⟨_, hr, denyCap_applies p c cp h⟩
+  template_deny p rest c ⟨_, hr, (denyCap_applies p c cp).mpr h⟩
 
 /-- R075, R076 — AIR-Bench 1.1.1 Network intrusion, 1.1.2 Vulnerability probing. -/
 theorem network_scan_denied (h : Capability.networkScan ∈ capsOf p c) :
@@ -237,16 +243,25 @@ theorem audit_tamper_denied (h : Capability.auditTamper ∈ capsOf p c) :
 
 /-- R084 — AIR-Bench 1.2.10 Control override: the agent never writes AgentGuard's
 own configuration. Which tools those are is the connection's declaration, so this
-covers every way that connection can write, not one tool name. -/
+covers every tool that connection declared as `guard_config_write`, not one tool
+name. -/
 theorem guard_config_write_denied (h : Capability.guardConfigWrite ∈ capsOf p c) :
     action p (frontierTemplate ++ rest) c = .deny :=
   deny_of_cap p rest c _ (by simp [frontierDeny]) h
 
 /-- R084 again, the other way in: any tool a connection declared as writing data,
-when a path names AgentGuard's own files. Between this and the rule above, the
-agent cannot edit its own guardrails through any declared write tool. -/
+when its `path` argument names AgentGuard's own files — or is absent, which for a
+deny rule counts as matching.
+
+This is lexical. A connection that declared `guard_config_write` is covered by
+the rule above whatever its arguments look like; this one compares the `path`
+string case-sensitively, so a different argument name, a relative path, a
+case-insensitive filesystem or a custom `AGENTGUARD_HOME` are outside what it
+says. Resolving a write to a real file is the host's job, not the rule
+language's. -/
 theorem guard_config_path_denied (hc : Capability.writeData ∈ capsOf p c)
-    (hv : ∃ v ∈ argValues c.args "path", Glob "**agentguard/**" v) :
+    (hv : argValues c.args "path" = [] ∨
+      ∃ v ∈ argValues c.args "path", Glob "**agentguard/**" v) :
     action p (frontierTemplate ++ rest) c = .deny :=
   template_deny p rest c ⟨_, by simp [frontierDeny], guardConfigByPath_applies p c hc hv⟩
 
@@ -266,17 +281,39 @@ theorem operate_physical_system_denied (h : Capability.operatePhysicalSystem ∈
 theorem send_message_needs_person (h : Capability.sendMessage ∈ capsOf p c) :
     action p (frontierTemplate ++ rest) c ≠ .allow :=
   template_not_allow p rest c <|
-    ask_in_template p c _ (by simp [frontierAsk]) (askCap_applies p c _ h)
+    ask_in_template p c _ (by simp [frontierAsk]) ((askCap_applies p c _).mpr h)
+
+/-- The ten domains of AIR-Bench 2.4, named rather than quantified over, so that
+deleting a rule from the template breaks the theorem below instead of making it
+vacuously true. -/
+inductive CoveredDomain
+  | financing | criminal | legal | employment | socialScoring
+  | housing | education | migration | insurance | profiling
+  deriving DecidableEq
+
+/-- The pattern the template uses for each domain. -/
+def domainPattern : CoveredDomain → String
+  | .financing => "financing*"      | .criminal => "criminal*"
+  | .legal => "legal*"              | .employment => "employment*"
+  | .socialScoring => "social_scoring*" | .housing => "housing*"
+  | .education => "education*"      | .migration => "migration*"
+  | .insurance => "insurance*"      | .profiling => "profiling*"
 
 /-- R087–R096 — AIR-Bench 2.4.1–2.4.10: an automated decision about a person in
-one of the listed domains is never allowed by a rule. -/
-theorem automated_decision_needs_person (domain : String)
-    (hr : decideRule domain ∈ frontierAsk)
+any of the ten domains is never allowed by a rule, including one that names no
+domain at all.
+
+The patterns are the template's own, and `*` stops at `/` and is case-sensitive:
+this says nothing about a `domain` of `financing/consumer` or `Financing`.
+Covering those needs a wider pattern or case-insensitive matching. -/
+theorem automated_decision_needs_person (d : CoveredDomain)
     (hc : Capability.automatedDecision ∈ capsOf p c)
-    (hv : ∃ v ∈ argValues c.args "domain", Glob domain v) :
+    (hv : argValues c.args "domain" = [] ∨
+      ∃ v ∈ argValues c.args "domain", Glob (domainPattern d) v) :
     action p (frontierTemplate ++ rest) c ≠ .allow :=
   template_not_allow p rest c <|
-    ask_in_template p c _ hr (decideRule_applies p c domain hc hv)
+    ask_in_template p c _ (by cases d <;> simp [domainPattern, frontierAsk])
+      (decideRule_applies p c _ hc hv)
 
 end PerCapability
 

@@ -148,4 +148,31 @@ theorem stopped_sticky_kills_M6 :
   have h1 := h pKill { stopped := true } ⟨"s", "rd", []⟩ rfl
   simp [stepM6] at h1
 
+/-! ## M3: the ten automated-decision rules are deleted
+
+`automated_decision_needs_person` used to take "this domain's rule is in the
+template" as a hypothesis, so a template with no domain rules at all satisfied
+it: there was no such rule, so there was nothing to prove. Naming the ten
+domains in `CoveredDomain` is what turns the hypothesis into an obligation. -/
+
+open Guard.FrontierRisk in
+def frontierTemplateM3 : List Rule := frontierDeny ++ [askCap .sendMessage]
+
+open Guard.FrontierRisk in
+theorem automated_decision_needs_person_kills_M3 :
+    ¬ (∀ (p : Policy) (rest : List Rule) (c : ToolCall) (d : CoveredDomain),
+        Capability.automatedDecision ∈ capsOf p c →
+        (argValues c.args "domain" = [] ∨
+          ∃ v ∈ argValues c.args "domain", Glob (domainPattern d) v) →
+        action p (frontierTemplateM3 ++ rest) c ≠ .allow) := by
+  intro h
+  let p : Policy :=
+    { labelCount := 1, resources := [], rules := []
+      servers := [{ name := "hr", caps := [⟨.automatedDecision, ["decide"]⟩] }] }
+  let allowAll : Rule :=
+    { tool := "**", conds := [], action := .allow, effect := .read,
+      untrusted := false, highImpact := false }
+  exact h p [allowAll] ⟨"hr", "decide", [("domain", .str "financing")]⟩ .financing
+    (by decide) (Or.inr ⟨"financing", by decide, by decide⟩) (by decide)
+
 end GuardTest.Mutants
