@@ -332,10 +332,14 @@ def cmd_try(args: argparse.Namespace) -> int:
                 full = f"{route.server}.{route.tool}"
                 parts = []
                 for i, r in enumerate(rules, 1):
-                    if glob(r["tool"], full):  # display only; Lean decides real calls
+                    # A rule may name a capability instead of a tool; it then covers
+                    # every tool the connection declared under that capability.
+                    if glob(r.get("tool", "**"), full):  # display only; Lean decides
                         when = " ".join(f"{k}={v}" for k, v in (r.get("when") or {}).items())
+                        if cap := r.get("capability"):
+                            when = f"{cap} {when}".strip()
                         parts.append(f"{r['action']}{' if ' + when if when else ''} (#{i})")
-                        if not r.get("when"):
+                        if not when:
                             break
                 print(f"{exposed:34} {' · '.join(parts) or 'DENY (no rule)'}")
         return 0

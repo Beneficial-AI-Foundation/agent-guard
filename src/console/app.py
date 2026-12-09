@@ -72,7 +72,11 @@ def make_app(gw: Gateway, token: str) -> ASGIApp:
 
     async def answer(request: Request) -> Response:
         body: dict[str, Any] = await request.json()
-        ok = gw.approvals.answer(request.path_params["id"], bool(body.get("approve")))
+        approve = body.get("approve")
+        # A real boolean, not Python truthiness: `bool("false")` is `True`.
+        if not isinstance(approve, bool):
+            return JSONResponse({"error": "approve must be true or false"}, 400)
+        ok = gw.approvals.answer(request.path_params["id"], approve)
         return JSONResponse({"ok": ok}, 200 if ok else 404)
 
     async def end_session(request: Request) -> Response:

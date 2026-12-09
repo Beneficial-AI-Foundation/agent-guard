@@ -41,6 +41,14 @@ def test_console_api(tmp_path: Path, worker_binary: Path) -> None:
                 while not (pending := (await c.get("/api/approvals", headers=h)).json()):
                     await asyncio.sleep(0.01)
                 assert pending[0]["tool"] == "write_doc"
+                # Approval takes a real boolean: `bool("false")` is `True`, so a
+                # string must be refused rather than read as yes.
+                for bad in ("false", "no", 0, None):
+                    r = await c.post(
+                        f"/api/approvals/{pending[0]['id']}", headers=h, json={"approve": bad}
+                    )
+                    assert r.status_code == 400
+                assert gw.approvals.pending()  # still waiting for a person
                 r = await c.post(
                     f"/api/approvals/{pending[0]['id']}", headers=h, json={"approve": True}
                 )

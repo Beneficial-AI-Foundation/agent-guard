@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from ..fixtures import echo_server
+
+ECHO = Path(echo_server.__file__)
 GITHUB_URL = "https://api.githubcopilot.com/mcp/"
 
 
@@ -142,6 +145,33 @@ def test_report(tmp_path: Path, env: dict[str, str]) -> None:
     assert "4 tool calls in 1 session(s)" in r.stdout
     assert "merge_pull_request" in r.stdout and "rule 31" in r.stdout
     assert "People answered 2 request(s)" in r.stdout
+
+
+def test_try_lists_capability_rules(tmp_path: Path, env: dict[str, str]) -> None:
+    """A rule may select on a capability instead of a tool name, as every rule in
+    the frontier-risk template does. Listing shows those rather than crashing on a
+    rule with no `tool` key."""
+    folder = tmp_path / "caps"
+    folder.mkdir()
+    (folder / "mcp.json").write_text(
+        json.dumps({"servers": {"echo": {"command": sys.executable, "args": [str(ECHO)]}}})
+    )
+    (folder / "rules.yaml").write_text(
+        "labels: [public]\n"
+        "servers:\n"
+        "  - name: echo\n"
+        "    capabilities: {send_message: [publish], write_data: [write_doc]}\n"
+        "rules:\n"
+        "  - {capability: write_data, when: {path: '**agentguard/**'}, action: deny}\n"
+        "  - {capability: send_message, action: ask}\n"
+        "  - {tool: echo.read_doc, action: allow, effect: read}\n"
+    )
+    r = run("try", "--profile", str(folder), env=env)
+    assert r.returncode == 0 and "Traceback" not in r.stderr, r.stderr
+    assert "deny if write_data path=**agentguard/**" in r.stdout
+    assert "ask if send_message" in r.stdout
+    # A capability rule may or may not reach a given tool, so it never ends the list.
+    assert "allow (#3)" in r.stdout
 
 
 def test_unreachable_server_is_one_line(profile: Path, env: dict[str, str]) -> None:
