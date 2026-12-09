@@ -66,6 +66,8 @@ class Gateway:
             self.emit,
         )
         self.default_session = "stdio"
+        #: The bearer token the gateway checks, when serving HTTP with one.
+        self.gateway_token: str | None = None
 
     @classmethod
     @asynccontextmanager
@@ -104,10 +106,17 @@ class Gateway:
         `agentguard stdio` process, and one per gateway token over HTTP. Merging
         calls into one session only ever raises the level, so it is the safe choice.
         A person can end a session from the console.
+
+        The token has to be *checked* for it to name anyone. Without
+        `AGENTGUARD_GATEWAY_TOKEN` nothing authenticates the request, so a caller
+        that can set headers could mint a fresh session on every call by varying
+        `Authorization`. Tokenless HTTP therefore shares one session.
         """
         request = getattr(ctx, "request", None)
         headers = getattr(request, "headers", None)
         if headers is not None:
+            if self.gateway_token is None:
+                return "http"
             auth = headers.get("authorization")
             return "agent-" + fingerprint(auth)[7:15] if auth else "http"
         return self.default_session
@@ -213,6 +222,8 @@ class BearerCheck:
 
 
 def http_app(gw: Gateway, token: str | None) -> ASGIApp:
+    gw.gateway_token = token  # sessions key on the token only where it is checked
+
     async def healthz(request: Request) -> Response:
         return JSONResponse({"ok": True})
 
