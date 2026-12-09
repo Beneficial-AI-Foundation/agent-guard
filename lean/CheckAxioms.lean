@@ -3,10 +3,19 @@ import Lean
 /-!
 # check-axioms
 
-Loads the `Guard` library and checks every declaration in a `Guard.*` module.
-Fails if any of them depends on an axiom outside Lean's standard three
-(`propext`, `Classical.choice`, `Quot.sound`). That catches `sorry` (`sorryAx`),
-`native_decide` (`Lean.ofReduceBool`) and any `axiom` declared in Guard.
+Two mechanical checks on a built `Guard` library.
+
+1. **Axioms.** Every declaration in a `Guard.*` module must depend only on Lean's
+   standard three (`propext`, `Classical.choice`, `Quot.sound`). That catches
+   `sorry` (`sorryAx`), `native_decide` (`Lean.ofReduceBool`) and any `axiom`
+   declared in Guard.
+
+2. **The manifest.** `Guard.theorems` is the list `guard-worker --info` reports.
+   On its own it is only a list of strings: deleting a theorem, or weakening one
+   to `True`, leaves it unchanged and the axiom check green. So every advertised
+   name must name a real declaration whose type is the matching
+   `Guard.Spec.Safety` statement, and every statement in that module must be
+   advertised. `no_exfiltration` pairs with `NoExfiltration`.
 -/
 
 open Lean
@@ -15,6 +24,62 @@ def standardAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 
 def isGuardModule (m : Name) : Bool :=
   m == `Guard || (`Guard).isPrefixOf m
+
+/-- `no_exfiltration` → `NoExfiltration`. -/
+def pascalOf (s : String) : String :=
+  String.join ((s.splitOn "_").map fun w =>
+    match w.toList with
+    | [] => ""
+    | c :: cs => String.ofList (c.toUpper :: cs))
+
+/-- `NoExfiltration` → `no_exfiltration`. -/
+def snakeOf (s : String) : String :=
+  s.toList.foldl (fun acc c =>
+    if c.isUpper && !acc.isEmpty then acc ++ "_" ++ c.toLower.toString
+    else acc ++ c.toLower.toString) ""
+
+/-- The strings in a `List String` literal, as it is stored in the environment. -/
+partial def literalStrings : Expr → Option (List String)
+  | .mdata _ e => literalStrings e
+  | .app (.app (.app (.const ``List.cons _) _) (.lit (.strVal s))) rest =>
+      (literalStrings rest).map (s :: ·)
+  | .app (.const ``List.nil _) _ => some []
+  | _ => none
+
+/-- Every `Prop` stated in `Guard.Spec.Safety`, by its last name component. -/
+def safetyProps (env : Environment) : List String := Id.run do
+  let mut out := []
+  for (name, info) in env.constants.map₁.toList do
+    let some idx := env.getModuleIdxFor? name | continue
+    let some mod := env.header.moduleNames[idx.toNat]? | continue
+    unless mod == `Guard.Spec.Safety do continue
+    if name.isInternal then continue
+    unless info.type == .sort .zero do continue
+    match name with
+    | .str _ s => out := s :: out
+    | _ => pure ()
+  return out
+
+/-- Checks `Guard.theorems` against the statements. Returns how many names it
+read and what is wrong with them. -/
+def checkManifest (env : Environment) : Nat × Array String := Id.run do
+  let mut bad : Array String := #[]
+  let some info := env.find? `Guard.theorems | return (0, #["Guard.theorems is missing"])
+  let some value := info.value? | return (0, #["Guard.theorems has no value"])
+  let some advertised := literalStrings value
+    | return (0, #["Guard.theorems is not a literal list of strings"])
+  for n in advertised do
+    let decl := `Guard ++ Name.mkSimple n
+    let prop := `Guard ++ Name.mkSimple (pascalOf n)
+    match env.find? decl with
+    | none => bad := bad.push s!"{decl} is advertised by --info but does not exist"
+    | some d =>
+      unless d.type == .const prop [] do
+        bad := bad.push s!"{decl} is advertised by --info but does not prove {prop}"
+  for p in safetyProps env do
+    unless advertised.contains (snakeOf p) do
+      bad := bad.push s!"Guard.{p} is a safety spec that --info does not advertise"
+  return (advertised.length, bad)
 
 def main : IO UInt32 := do
   initSearchPath (← findSysroot)
@@ -37,9 +102,15 @@ def main : IO UInt32 := do
     return 1
   for (name, bad) in failures do
     IO.eprintln s!"✗ {name} depends on {bad.toList}"
-  if failures.isEmpty then
-    IO.println s!"✓ {checked} Guard declarations checked: no sorry, standard axioms only"
-    return 0
-  else
+  let (advertised, drift) := checkManifest env
+  for d in drift do
+    IO.eprintln s!"✗ {d}"
+  if !failures.isEmpty then
     IO.eprintln s!"check-axioms: {failures.size} of {checked} declarations use non-standard axioms"
     return 1
+  if !drift.isEmpty then
+    IO.eprintln s!"check-axioms: {drift.size} advertised theorems do not match their statements"
+    return 1
+  IO.println s!"✓ {checked} Guard declarations checked: no sorry, standard axioms only"
+  IO.println s!"✓ {advertised} advertised theorems match their Guard.Spec.Safety statements"
+  return 0
