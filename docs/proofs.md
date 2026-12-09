@@ -6,6 +6,8 @@ Every verdict AgentGuard gives (allow, ask or deny) is computed by Lean code who
 
 All of them hold for **every** rule file, **every** sequence of tool calls, **every** starting session, and **every** person answering the `ask` prompts, even one who approves everything. So they hold however the agent is tricked into choosing its calls.
 
+What a call reads, writes, and is allowed to do is read off the **rule file**: the first rule that matches, its `effect`, `source` and `impact`, and the label the `resources` give the thing the call names. The theorems do not ask the decision engine what it thought it was doing. An engine that reported nothing about any call would satisfy a spec written the other way round while leaking everything; [`lean/GuardTest/Mutants.lean`](../lean/GuardTest/Mutants.lean) carries that engine and two others, each with a proof that these statements reject it.
+
 `kill_switch` and `stopped_sticky` are **proved, but not yet reachable from a rule file**: nothing sets `Session.stopped` yet, so no profile can trigger them. The console control lands separately.
 The last six are about the `servers` block: how a connection names the thing a call touches, and which of its tools have each capability. See [rules.md](rules.md#servers-resources-and-capabilities).
 
@@ -17,15 +19,16 @@ The last six are about the `servers` block: how a connection names the thing a c
 | `deny_rule_always_denies` | If the first matching rule says deny, the call never runs. |
 | `ask_rule_needs_person` | If the first matching rule says ask, the call is never allowed, and runs only if the person approves. |
 | `allow_needs_allow_rule` | Only an allow rule can allow. |
+| `safe_allow_allowed` | And an allow rule does allow: a call its rule allows runs, unless it would write below the session's level or is high impact after outsider text. Rules out an engine that denies everything. |
 | `no_exfiltration` | Every call that isn't denied writes only to labels at least as high as everything read before it by calls that ran. After reading the private repo, nothing is written to a public one. |
 | `level_monotone` | The session level never goes down, so rewording data doesn't launder it. |
 | `no_untrusted_steering` | After outsider text has been read, no high-impact call is allowed without a person. |
 | `approval_cannot_leak` | A call shown to a person is already within the leak rules, so approving it can't leak. |
 | `kill_switch` | Once a person has stopped the session, no later call runs, whatever the rules say and whoever answers `ask`. |
-| `stopped_sticky` | A stopped session stays stopped: nothing `step` does clears the flag. |
+| `stopped_sticky` | A stopped session stays stopped: neither `step` nor absorbing what a call read ever clears the flag. |
 | `unlisted_server_names_nothing` | A server the policy doesn't list names no resource, so nothing is assumed about an undeclared connection. |
-| `flat_server_label` | A server declared `flat l` reads and writes at label `l`, whatever the call's arguments say. |
-| `unknown_resource_is_safe` | A resource the policy can't name is read as the highest label and written as the lowest, so it can't launder data. |
+| `flat_server_label` | A server declared `flat l` reads and writes at label `l`, whatever the call's arguments say. Reading it never pushes a session at or below `l` above `l`, and a session above `l` can't write to it. |
+| `unknown_resource_is_safe` | A resource the policy can't name is read as the highest label and written as the lowest — no call reads higher, none writes lower — so it can't launder data: a session that has read anything can't write to it, and reading it takes the session to the top. (Needs a policy with labels in range, which is what `Wire.Validate` accepts.) |
 | `capability_needs_declaration` | A rule selected by capability never reaches a tool whose connection didn't declare that capability. |
 | `unlisted_server_has_no_caps` | A server the policy doesn't list has no capabilities, so no capability rule fires for it. |
 | `name_rules_unchanged` | A rule with no capability applies exactly on its tool pattern and conditions, as every rule does today. |

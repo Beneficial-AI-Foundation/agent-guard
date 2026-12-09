@@ -1,0 +1,151 @@
+import Guard
+
+/-!
+# The specs have teeth
+
+A safety suite can be true, machine-checked and still say nothing. These are the
+engines the suite is supposed to reject, each with a proof that it does.
+
+The audit of 2026-12-09 found three engines that the old statements let through.
+Each `..._kills_...` below restates the spec with the real `step`/`run` replaced
+by the broken one, and proves the result is false.
+
+**What this does and does not catch.** The specs are written against the real
+`step` and `run`, so a mutant cannot be substituted into them; each theorem here
+carries its own copy of the statement. Keeping the two in step is a reviewer's
+job, not the build's. What the build does catch is the engine changing: weaken
+`classify` or `step` and the proofs in `Guard.Proofs.Safety` fail. What no
+mechanical check catches is someone weakening the statement in `Spec/Safety.lean`
+*and* the copy here together, which is the hole this file narrows rather than
+closes. Making it real would mean abstracting the specs over the engine.
+-/
+
+namespace GuardTest.Mutants
+open Guard
+
+/-! ## A policy to break things on
+
+Two labels, one connection whose every call is `public` (label `0`), and three
+rules: an untrusted read, a high-impact write, and a write that asks. -/
+
+def rRd : Rule :=
+  { tool := "s.rd", conds := [], action := .allow, effect := .read,
+    untrusted := true, highImpact := false }
+
+def rWr : Rule :=
+  { tool := "s.wr", conds := [], action := .allow, effect := .write,
+    untrusted := false, highImpact := true }
+
+def rAskWr : Rule :=
+  { tool := "s.askwr", conds := [], action := .ask, effect := .write,
+    untrusted := false, highImpact := false }
+
+def pKill : Policy :=
+  { labelCount := 2
+    resources := []
+    servers := [{ name := "s", resource := some (.flat 0) }]
+    rules := [rRd, rWr, rAskWr] }
+
+def never : Session → ToolCall → Bool := fun _ _ => false
+
+/-! ## M1: the engine reports nothing about any call
+
+`classify` still picks the right rule, but says every call reads label 0, writes
+nowhere, is trusted and is low impact. The leak check and the taint check then
+never fire, so a session that has read a private repository may publish it.
+
+The old `NoExfiltration`, `ApprovalCannotLeak` and `NoUntrustedSteering` all
+held of this engine, because they asked it what it had just said about itself.
+Stated against the policy, all three now fail. -/
+
+def classifyM1 (p : Policy) (c : ToolCall) : Class :=
+  match firstMatch p p.rules c with
+  | some (i, r) =>
+    { rule := some (i, r), action := r.action, readLevel := 0, dests := [],
+      untrusted := false, highImpact := false }
+  | none =>
+    { rule := none, action := .deny, readLevel := 0, dests := [],
+      untrusted := false, highImpact := false }
+
+def stepM1 (p : Policy) (s : Session) (c : ToolCall) : Decision :=
+  let k := classifyM1 p c
+  if s.stopped then { verdict := .deny, cause := .stopped, cls := k, next := s }
+  else if k.action = .deny then
+    { verdict := .deny, cause := if k.rule.isSome then .rule else .noRule, cls := k, next := s }
+  else if k.dests.any (· < s.level) then
+    { verdict := .deny, cause := .leak, cls := k, next := s }
+  else if k.action = .ask then { verdict := .ask, cause := .rule, cls := k, next := s.absorb k }
+  else if s.tainted && k.highImpact then
+    { verdict := .ask, cause := .untrusted, cls := k, next := s.absorb k }
+  else { verdict := .allow, cause := .allowed, cls := k, next := s.absorb k }
+
+def runM1 (p : Policy) (a : Session → ToolCall → Bool) : Session → List ToolCall → List Event
+  | _, [] => []
+  | s, c :: cs =>
+    let d := stepM1 p s c
+    let ex := runs d.verdict (a s c)
+    let s' := if ex then d.next else s
+    { call := c, before := s, decision := d, executed := ex, after := s' } :: runM1 p a s' cs
+
+theorem no_exfiltration_kills_M1 :
+    ¬ (∀ p a s cs, ∀ e ∈ runM1 p a s cs, e.decision.verdict ≠ .deny →
+        ∀ d, WritesAt p e.call d → s.level ≤ d) := by
+  intro h
+  have h1 := h pKill never { level := 1 } [⟨"s", "wr", []⟩]
+  have hmem : _ ∈ runM1 pKill never { level := 1 } [⟨"s", "wr", []⟩] := List.mem_cons_self ..
+  have hle := h1 _ hmem (by decide) 0 ⟨⟨1, rWr, rfl, rfl⟩, rfl⟩
+  cases hle
+
+theorem approval_cannot_leak_kills_M1 :
+    ¬ (∀ p a s cs, ∀ e ∈ runM1 p a s cs, e.decision.verdict = .ask →
+        ∀ d, WritesAt p e.call d → e.before.level ≤ d) := by
+  intro h
+  have h1 := h pKill never { level := 1 } [⟨"s", "askwr", []⟩]
+  have hmem : _ ∈ runM1 pKill never { level := 1 } [⟨"s", "askwr", []⟩] := List.mem_cons_self ..
+  have hle := h1 _ hmem (by decide) 0 ⟨⟨2, rAskWr, rfl, rfl⟩, rfl⟩
+  cases hle
+
+theorem no_untrusted_steering_kills_M1 :
+    ¬ (∀ p a s cs, s.tainted = true → ∀ e ∈ runM1 p a s cs,
+        HighImpact p e.call → e.decision.verdict ≠ .allow) := by
+  intro h
+  have h1 := h pKill never { tainted := true } [⟨"s", "wr", []⟩] rfl
+  have hmem : _ ∈ runM1 pKill never { tainted := true } [⟨"s", "wr", []⟩] := List.mem_cons_self ..
+  exact h1 _ hmem ⟨1, rWr, rfl, rfl⟩ (by decide)
+
+/-! ## M2: the engine denies everything
+
+Safe, useless, and it satisfied every trace spec in the suite until
+`SafeAllowAllowed` was added. -/
+
+def stepM2 (p : Policy) (s : Session) (c : ToolCall) : Decision :=
+  { verdict := .deny, cause := .noRule, cls := classify p c, next := s }
+
+theorem safe_allow_allowed_kills_M2 :
+    ¬ (∀ p s c, s.stopped = false →
+        ∀ i r, firstMatch p p.rules c = some (i, r) → r.action = .allow →
+          (r.effect.writes = true → s.level ≤ writeLabel p c) →
+          (s.tainted = true → r.highImpact = false) →
+          (stepM2 p s c).verdict = .allow ∧ (stepM2 p s c).cause = .allowed) := by
+  intro h
+  have h1 := h pKill {} ⟨"s", "rd", []⟩ rfl 0 rRd rfl rfl
+    (fun hc => by cases hc) (fun ht => by cases ht)
+  cases h1.1
+
+/-! ## M6: `step` clears the stopped flag
+
+Invisible inside a run — a stopped session executes nothing and keeps its old
+state either way — which is why the old `StoppedSticky`, stated only about runs,
+held of it. The statement now reaches `step` itself. -/
+
+def stepM6 (p : Policy) (s : Session) (c : ToolCall) : Decision :=
+  let d := step p s c
+  if s.stopped then { d with next := { s with stopped := false } } else d
+
+theorem stopped_sticky_kills_M6 :
+    ¬ (∀ p s c, s.stopped = true → (stepM6 p s c).next.stopped = true) := by
+  intro h
+  have h1 := h pKill { stopped := true } ⟨"s", "rd", []⟩ rfl
+  simp [stepM6] at h1
+
+end GuardTest.Mutants

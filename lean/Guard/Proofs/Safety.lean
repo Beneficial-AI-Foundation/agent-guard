@@ -121,6 +121,19 @@ theorem run_facts (p : Policy) (a : Session → ToolCall → Bool) :
       obtain ⟨g1, g2, -⟩ := after_facts p s c (a s c)
       exact ⟨h1, h2, h3, Nat.le_trans g1 h4, fun ht => h5 (g2 ht)⟩
 
+/-- **The bridge from `cls` to the policy.** What `step` recorded about a call
+equals what the rule deciding that call says. The specs are stated against the
+policy; the proofs below go through `cls`, and this is what connects them. -/
+private theorem event_class {p : Policy} {a : Session → ToolCall → Bool} {s : Session}
+    {cs : List ToolCall} {e : Event} (he : e ∈ run p a s cs) {i : Nat} {r : Rule}
+    (hm : firstMatch p p.rules e.call = some (i, r)) :
+    e.decision.cls.readLevel = (if r.effect.reads then readLabel p e.call else 0) ∧
+    e.decision.cls.dests = (if r.effect.writes then [writeLabel p e.call] else []) ∧
+    e.decision.cls.untrusted = r.untrusted ∧
+    e.decision.cls.highImpact = r.highImpact := by
+  rw [(run_facts p a cs s e he).1, step_cls]
+  simp [classify, hm]
+
 /-! ## 3. The theorems -/
 
 theorem impl_eq_spec : ImplEqSpec := glob_correct
@@ -160,6 +173,19 @@ theorem allow_needs_allow_rule : AllowNeedsAllowRule := by
   rw [← classify_action]
   exact (step_allow hv).1
 
+theorem safe_allow_allowed : SafeAllowAllowed := by
+  intro p s c hs i r hm ha hwr hhi
+  have hdest : ((if r.effect.writes = true then [writeLabel p c] else []).any
+      (fun x => decide (x < s.level))) = false := by
+    cases h : r.effect.writes
+    · rfl
+    · simp [Nat.not_lt_of_ge (hwr h)]
+  have htaint : (s.tainted && r.highImpact) = false := by
+    cases ht : s.tainted
+    · rfl
+    · simp [hhi ht]
+  simp [step, hs, classify, hm, ha, hdest, htaint]
+
 /-! ### The kill switch -/
 
 theorem kill_switch : KillSwitch := by
@@ -176,7 +202,12 @@ theorem kill_switch : KillSwitch := by
       simp only [Bool.false_eq_true, ite_false] at he
       exact ih s hs e he
 
-theorem stopped_sticky : StoppedSticky := by
+/-- The run half of `StoppedSticky`: within a run from a stopped session, every
+event starts and ends stopped. -/
+private theorem stopped_sticky_run :
+    ∀ (p : Policy) (a : Session → ToolCall → Bool) (s : Session) (cs : List ToolCall),
+      s.stopped = true →
+      ∀ e ∈ run p a s cs, e.before.stopped = true ∧ e.after.stopped = true := by
   intro p a s cs
   induction cs generalizing s with
   | nil => intro _ e he; simp [run] at he
@@ -189,6 +220,15 @@ theorem stopped_sticky : StoppedSticky := by
     · rw [hx] at he
       simp only [Bool.false_eq_true, ite_false] at he
       exact ih s hs e he
+
+theorem stopped_sticky : StoppedSticky := by
+  refine ⟨fun p s c hs => by simp [step, hs], fun s k hs => by simp [Session.absorb, hs], ?_⟩
+  intro p a s cs hs e he
+  obtain ⟨hb, ha⟩ := stopped_sticky_run p a s cs hs e he
+  have hd := (run_facts p a cs s e he).1
+  have hnext : e.decision.next.stopped = true := by rw [hd]; simp [step, hb]
+  exact ⟨hb, hnext, ha⟩
+
 /-! ### Capabilities -/
 
 theorem capability_needs_declaration : CapabilityNeedsDeclaration := by
@@ -209,20 +249,101 @@ theorem unlisted_server_names_nothing : UnlistedServerNamesNothing := by
   intro p c h
   simp [knownLabel, serverResource, h]
 
-theorem flat_server_label : FlatServerLabel := by
-  intro p c l h
+private theorem flat_server_label_labels (p : Policy) (c : ToolCall) (l : Label)
+    (h : serverResource p c = some (.flat l)) :
+    readLabel p c = l ∧ writeLabel p c = l := by
   simp [readLabel, writeLabel, knownLabel, h]
 
-theorem unknown_resource_is_safe : UnknownResourceIsSafe := by
-  intro p c h
+theorem flat_server_label : FlatServerLabel := by
+  intro p c l hl
+  obtain ⟨hr, hw⟩ := flat_server_label_labels p c l hl
+  refine ⟨hr, hw, ?_, ?_⟩
+  · intro s hle
+    by_cases hs : s.stopped = true
+    · simp [step, hs, hle]
+    · cases hfm : firstMatch p p.rules c with
+      | none =>
+        simp [step, classify, hfm, hs, hle]
+      | some ir =>
+        rcases ir with ⟨i, r⟩
+        have hdest : ((if r.effect.writes = true then [writeLabel p c] else []).any
+            (fun x => decide (x < s.level))) = false := by
+          cases hwr : r.effect.writes
+          · rfl
+          · simp [hw, Nat.not_lt_of_ge hle]
+        have hread : (if r.effect.reads = true then readLabel p c else 0) ≤ l := by
+          cases hrd : r.effect.reads
+          · exact Nat.zero_le l
+          · simp [hr]
+        cases ha : r.action <;> cases ht : s.tainted <;> cases hh : r.highImpact <;>
+          simp [step, classify, hfm, hs, ha, ht, hh, hdest, Session.absorb,
+                Nat.max_le.mpr ⟨hle, hread⟩, hle]
+  · intro s hlt ⟨i, r, hm, hwr⟩
+    by_cases hnd : (step p s c).verdict = .deny
+    · exact hnd
+    · have hle := step_dests hnd l (by simp [classify, hm, hwr, hw])
+      exact absurd hle (Nat.not_le_of_lt hlt)
+
+private theorem unknown_resource_labels (p : Policy) (c : ToolCall)
+    (h : knownLabel p c = none) : readLabel p c = p.top ∧ writeLabel p c = 0 := by
   simp [readLabel, writeLabel, h]
 
-theorem approval_cannot_leak : ApprovalCannotLeak := by
+/-- On a well-formed policy no call reads above the top label, which is what makes
+"the highest label" in `UnknownResourceIsSafe` mean what it says. -/
+private theorem read_label_le_top (p : Policy) (wf : PolicyWF p) (c : ToolCall) :
+    readLabel p c ≤ p.top := by
+  cases hs : serverOf p c with
+  | none => simp [readLabel, knownLabel, serverResource, hs]
+  | some sv =>
+    cases hres : sv.resource with
+    | none => simp [readLabel, knownLabel, serverResource, hs, hres]
+    | some res =>
+      cases res with
+      | flat l =>
+        have hlt := wf.flat sv (List.mem_of_find?_eq_some hs) l hres
+        simp [readLabel, knownLabel, serverResource, hs, hres, Policy.top]
+        exact Nat.le_sub_one_of_lt hlt
+      | keys ks =>
+        cases hk : resourceName ks c.args with
+        | none => simp [readLabel, knownLabel, serverResource, hs, hres, hk]
+        | some name =>
+          cases hl : p.resources.find? (fun r => decide (Glob (lower r.pat) name)) with
+          | none => simp [readLabel, knownLabel, serverResource, hs, hres, hk, resourceLabel, hl]
+          | some rl =>
+            have hlt := wf.res rl (List.mem_of_find?_eq_some hl)
+            simp [readLabel, knownLabel, serverResource, hs, hres, hk, resourceLabel, hl,
+                  Policy.top]
+            exact Nat.le_sub_one_of_lt hlt
+
+theorem unknown_resource_is_safe : UnknownResourceIsSafe := by
+  intro p wf c hu
+  obtain ⟨hr, hw⟩ := unknown_resource_labels p c hu
+  refine ⟨hr, hw, fun c' => hr ▸ read_label_le_top p wf c', fun _ => hw ▸ Nat.zero_le _, ?_, ?_⟩
+  · intro s hpos ⟨i, r, hm, hwr⟩
+    by_cases hnd : (step p s c).verdict = .deny
+    · exact hnd
+    · have hle := step_dests hnd 0 (by simp [classify, hm, hwr, hw])
+      exact absurd hle (Nat.not_le_of_lt hpos)
+  · intro s ⟨i, r, hm, hrd⟩ hnd
+    rw [step_next hnd]
+    simp only [Session.absorb, classify, hm, hrd, ↓reduceIte, hr]
+    exact Nat.le_max_right _ _
+
+private theorem approval_cannot_leak_cls :
+    ∀ (p : Policy) (a : Session → ToolCall → Bool) (s : Session) (cs : List ToolCall),
+      ∀ e ∈ run p a s cs, e.decision.verdict = .ask →
+        ∀ d ∈ e.decision.cls.dests, e.before.level ≤ d := by
   intro p a s cs e he hv d hdst
   obtain ⟨hd, -⟩ := run_facts p a cs s e he
   rw [hd] at hv hdst
   rw [step_cls] at hdst
   exact step_dests (by rw [hv]; decide) d hdst
+
+theorem approval_cannot_leak : ApprovalCannotLeak := by
+  intro p a s cs e he hv d ⟨⟨i, r, hm, hw⟩, hd⟩
+  have hdst : d ∈ e.decision.cls.dests := by
+    simp [(event_class he hm).2.1, hw, hd]
+  exact approval_cannot_leak_cls p a s cs e he hv d hdst
 
 theorem level_monotone : LevelMonotone := by
   intro p a s cs
@@ -246,7 +367,13 @@ theorem level_monotone : LevelMonotone := by
       refine List.Pairwise.cons (fun e he => ?_) (ih _)
       exact (run_facts p a cs _ e he).2.2.2.1
 
-theorem no_exfiltration : NoExfiltration := by
+private theorem no_exfiltration_cls :
+    ∀ (p : Policy) (a : Session → ToolCall → Bool) (s : Session) (cs : List ToolCall),
+      (∀ e ∈ run p a s cs, e.decision.verdict ≠ .deny →
+        ∀ d ∈ e.decision.cls.dests, s.level ≤ d) ∧
+      (run p a s cs).Pairwise (fun e₁ e₂ =>
+        e₁.executed = true → e₂.decision.verdict ≠ .deny →
+          ∀ d ∈ e₂.decision.cls.dests, e₁.decision.cls.readLevel ≤ d) := by
   intro p a s cs
   constructor
   · intro e he hnd d hdst
@@ -267,7 +394,30 @@ theorem no_exfiltration : NoExfiltration := by
       simp only [step_cls]
       exact Nat.le_trans h1 (Nat.le_trans hle (step_dests hnd d hdst))
 
-theorem no_untrusted_steering : NoUntrustedSteering := by
+theorem no_exfiltration : NoExfiltration := by
+  intro p a s cs
+  obtain ⟨hstart, hpairs⟩ := no_exfiltration_cls p a s cs
+  constructor
+  · intro e he hnd d ⟨⟨i, r, hm, hw⟩, hd⟩
+    have hdest : d ∈ e.decision.cls.dests := by
+      simp [(event_class he hm).2.1, hw, hd]
+    exact hstart e he hnd d hdest
+  · apply hpairs.imp_of_mem
+    intro e₁ e₂ h₁ h₂ old hex hnd l d ⟨⟨i₁, r₁, hm₁, hr₁⟩, hl⟩ ⟨⟨i₂, r₂, hm₂, hw₂⟩, hd⟩
+    have hrl : e₁.decision.cls.readLevel = l := by
+      simpa [hr₁, hl] using (event_class h₁ hm₁).1
+    have hdest : d ∈ e₂.decision.cls.dests := by
+      simp [(event_class h₂ hm₂).2.1, hw₂, hd]
+    rw [← hrl]
+    exact old hex hnd d hdest
+
+private theorem no_untrusted_steering_cls :
+    ∀ (p : Policy) (a : Session → ToolCall → Bool) (s : Session) (cs : List ToolCall),
+      (s.tainted = true → ∀ e ∈ run p a s cs,
+        e.decision.cls.highImpact = true → e.decision.verdict ≠ .allow) ∧
+      (run p a s cs).Pairwise (fun e₁ e₂ =>
+        e₁.executed = true → e₁.decision.cls.untrusted = true →
+          e₂.decision.cls.highImpact = true → e₂.decision.verdict ≠ .allow) := by
   intro p a s cs
   constructor
   · intro ht e he hhi hv
@@ -289,5 +439,15 @@ theorem no_untrusted_steering : NoUntrustedSteering := by
       rw [step_cls] at hhi
       have := (step_allow hv).2 (hte ht)
       simp_all
+
+theorem no_untrusted_steering : NoUntrustedSteering := by
+  intro p a s cs
+  obtain ⟨hstart, hpairs⟩ := no_untrusted_steering_cls p a s cs
+  constructor
+  · intro ht e he ⟨i, r, hm, hh⟩
+    exact hstart ht e he ((event_class he hm).2.2.2.trans hh)
+  · apply hpairs.imp_of_mem
+    intro e₁ e₂ h₁ h₂ old hex ⟨i₁, r₁, hm₁, hu₁⟩ ⟨i₂, r₂, hm₂, hh₂⟩
+    exact old hex ((event_class h₁ hm₁).2.2.1.trans hu₁) ((event_class h₂ hm₂).2.2.2.trans hh₂)
 
 end Guard
