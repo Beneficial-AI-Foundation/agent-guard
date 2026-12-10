@@ -68,19 +68,26 @@ def checkManifest (env : Environment) : Nat × Array String := Id.run do
   let some value := info.value? | return (0, #["Guard.theorems has no value"])
   let some advertised := literalStrings value
     | return (0, #["Guard.theorems is not a literal list of strings"])
+  let props := safetyProps env
+  -- Without this, moving or renaming the module would leave the checks below
+  -- with nothing to look at and nothing to say about it.
+  if props.isEmpty then
+    bad := bad.push "no statements found in Guard.Spec.Safety (has the module moved?)"
+  unless advertised.length == advertised.eraseDups.length do
+    bad := bad.push "Guard.theorems lists the same name more than once"
   for n in advertised do
     let decl := `Guard ++ Name.mkSimple n
     let prop := `Guard ++ Name.mkSimple (pascalOf n)
+    -- The statement has to be one of the module's own. Without this the type
+    -- check below is satisfied by a `Guard.X` defined anywhere, so moving a
+    -- statement out of `Spec/Safety.lean` would take it out of review.
+    unless props.contains (pascalOf n) do
+      bad := bad.push s!"{prop} is advertised but is not stated in Guard.Spec.Safety"
     match env.find? decl with
     | none => bad := bad.push s!"{decl} is advertised by --info but does not exist"
     | some d =>
       unless d.type == .const prop [] do
         bad := bad.push s!"{decl} is advertised by --info but does not prove {prop}"
-  let props := safetyProps env
-  -- Without this, moving or renaming the module would leave the half below with
-  -- nothing to check and nothing to say about it.
-  if props.isEmpty then
-    bad := bad.push "no statements found in Guard.Spec.Safety (has the module moved?)"
   for s in props do
     unless advertised.contains (snakeOf s) do
       bad := bad.push s!"Guard.{s} is a safety spec that --info does not advertise"

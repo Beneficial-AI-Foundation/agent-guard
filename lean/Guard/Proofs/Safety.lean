@@ -186,6 +186,20 @@ theorem safe_allow_allowed : SafeAllowAllowed := by
     · simp [hhi ht]
   simp [step, hs, classify, hm, ha, hdest, htaint]
 
+theorem safe_ask_asked : SafeAskAsked := by
+  intro p s c hs i r hm ha hwr
+  have hdest : ((if r.effect.writes = true then [writeLabel p c] else []).any
+      (fun x => decide (x < s.level))) = false := by
+    cases h : r.effect.writes
+    · rfl
+    · simp [Nat.not_lt_of_ge (hwr h)]
+  simp [step, hs, classify, hm, ha, hdest]
+
+theorem absorbs_what_it_reads : AbsorbsWhatItReads := by
+  intro p s c hnd i r hm
+  rw [step_next hnd]
+  simp [Session.absorb, classify, hm]
+
 /-! ### The kill switch -/
 
 theorem kill_switch : KillSwitch := by
@@ -222,12 +236,15 @@ private theorem stopped_sticky_run :
       exact ih s hs e he
 
 theorem stopped_sticky : StoppedSticky := by
-  refine ⟨fun p s c hs => by simp [step, hs], fun s k hs => by simp [Session.absorb, hs], ?_⟩
-  intro p a s cs hs e he
-  obtain ⟨hb, ha⟩ := stopped_sticky_run p a s cs hs e he
-  have hd := (run_facts p a cs s e he).1
-  have hnext : e.decision.next.stopped = true := by rw [hd]; simp [step, hb]
-  exact ⟨hb, hnext, ha⟩
+  refine ⟨fun p s c => ?_, fun _ _ => rfl, ?_⟩
+  · show (step p s c).next.stopped = s.stopped
+    simp only [step]
+    repeat (first | rfl | split)
+  · intro p a s cs hs e he
+    obtain ⟨hb, ha⟩ := stopped_sticky_run p a s cs hs e he
+    have hd := (run_facts p a cs s e he).1
+    have hnext : e.decision.next.stopped = true := by rw [hd]; simp [step, hb]
+    exact ⟨hb, hnext, ha⟩
 
 /-! ### Capabilities -/
 

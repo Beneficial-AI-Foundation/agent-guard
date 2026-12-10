@@ -109,6 +109,30 @@ def SafeAllowAllowed : Prop :=
       (s.tainted = true → r.highImpact = false) →
       (step p s c).verdict = .allow ∧ (step p s c).cause = .allowed
 
+/-- **An ask rule really does ask.** The same for `ask`: a person is shown the
+call rather than the call being quietly denied. Without this, an engine that
+turned every `ask` into a `deny` would satisfy everything else here — nothing
+unsafe, and nobody ever asked. -/
+def SafeAskAsked : Prop :=
+  ∀ (p : Policy) (s : Session) (c : ToolCall), s.stopped = false →
+    ∀ i r, firstMatch p p.rules c = some (i, r) → r.action = .ask →
+      (r.effect.writes = true → s.level ≤ writeLabel p c) →
+      (step p s c).verdict = .ask ∧ (step p s c).cause = .rule
+
+/-- **A call that is not denied is absorbed, exactly.** What one step does to the
+session: the level rises to cover what the deciding rule says the call reads, and
+the outsider mark is set if that rule says it may bring back outsider text.
+Neither more nor less.
+
+`LevelMonotone` says the level never falls and `NoExfiltration` says where a
+call may write; this is what pins the number in between to the rule file.
+Without it an engine could absorb nothing and still satisfy both. -/
+def AbsorbsWhatItReads : Prop :=
+  ∀ (p : Policy) (s : Session) (c : ToolCall), (step p s c).verdict ≠ .deny →
+    ∀ i r, firstMatch p p.rules c = some (i, r) →
+      (step p s c).next.level = max s.level (if r.effect.reads then readLabel p c else 0) ∧
+      (step p s c).next.tainted = (s.tainted || r.untrusted)
+
 /-- **No exfiltration.** Nothing goes to a place below what was already read:
 every call that isn't denied (so every call that runs, and every call shown to a
 person) writes only to labels at least the starting level, and at least the
@@ -145,16 +169,18 @@ def KillSwitch : Prop :=
   ∀ p approve s cs, s.stopped = true →
     ∀ e ∈ run p approve s cs, e.executed = false
 
-/-- **A stopped session stays stopped.** The companion to `KillSwitch`: nothing
-clears the flag, so the property above cannot be escaped part-way through a run.
-Said of `step` and of absorbing what a call read, not only of the run — a `step`
-that cleared the flag would leave the run unchanged, since a stopped session
-executes nothing and keeps its old state, so checking the run alone says nothing
-about `step`. -/
+/-- **Only a person moves the stopped flag.** The companion to `KillSwitch`:
+neither `step` nor absorbing what a call read changes it in either direction, so
+the property above cannot be escaped part-way through a run.
+
+An equality, not "stopped stays stopped". The weaker form is satisfied by an
+engine that sets the flag on every call, which would stop every session after
+its first — safe, and not what anyone asked for. And it is said of `step` and
+`absorb` rather than only of the run, because a stopped session executes nothing
+and keeps its old state, so the run alone says nothing about `step`. -/
 def StoppedSticky : Prop :=
-  (∀ (p : Policy) (s : Session) (c : ToolCall),
-    s.stopped = true → (step p s c).next.stopped = true) ∧
-  (∀ (s : Session) (k : Class), s.stopped = true → (s.absorb k).stopped = true) ∧
+  (∀ (p : Policy) (s : Session) (c : ToolCall), (step p s c).next.stopped = s.stopped) ∧
+  (∀ (s : Session) (k : Class), (s.absorb k).stopped = s.stopped) ∧
   (∀ p approve s cs, s.stopped = true →
     ∀ e ∈ run p approve s cs,
       e.before.stopped = true ∧ e.decision.next.stopped = true ∧ e.after.stopped = true)

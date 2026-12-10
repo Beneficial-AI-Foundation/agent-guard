@@ -175,4 +175,57 @@ theorem automated_decision_needs_person_kills_M3 :
   exact h p [allowAll] ⟨"hr", "decide", [("domain", .str "financing")]⟩ .financing
     (by decide) (Or.inr ⟨"financing", by decide, by decide⟩) (by decide)
 
+/-! ## M7: every `ask` is quietly turned into a `deny`
+
+Safe, and nobody is ever asked. Every other statement held of it: `ask` rules
+only ever said what must *not* happen. -/
+
+def stepAskDeny (p : Policy) (s : Session) (c : ToolCall) : Decision :=
+  let d := step p s c
+  if d.verdict = .ask then { d with verdict := .deny, cause := .rule } else d
+
+theorem safe_ask_asked_kills_M7 :
+    ¬ (∀ p s c, s.stopped = false →
+        ∀ i r, firstMatch p p.rules c = some (i, r) → r.action = .ask →
+          (r.effect.writes = true → s.level ≤ writeLabel p c) →
+          (stepAskDeny p s c).verdict = .ask ∧ (stepAskDeny p s c).cause = .rule) := by
+  intro h
+  have h1 := h pKill {} ⟨"s", "askwr", []⟩ rfl 2 rAskWr rfl rfl (fun _ => Nat.zero_le _)
+  cases h1.1
+
+/-! ## M8: `step` stops every session
+
+The mirror of M6. `s.stopped = true → next.stopped = true` is satisfied by an
+engine that sets the flag rather than one that keeps it, which would stop every
+session after its first call. The statement is an equality for this reason. -/
+
+def stepStopAll (p : Policy) (s : Session) (c : ToolCall) : Decision :=
+  let d := step p s c
+  { d with next := { d.next with stopped := true } }
+
+theorem stopped_sticky_kills_M8 :
+    ¬ (∀ p s c, (stepStopAll p s c).next.stopped = s.stopped) := by
+  intro h
+  have h1 := h pKill {} ⟨"s", "rd", []⟩
+  simp [stepStopAll] at h1
+
+/-! ## M9: nothing is ever absorbed
+
+The session never moves, so no read is ever remembered and nothing is ever a
+leak. `LevelMonotone` holds (the level never falls), and `NoExfiltration` holds
+(the level is always 0, so every write is at or above it). -/
+
+def stepNoAbsorb (p : Policy) (s : Session) (c : ToolCall) : Decision :=
+  { step p s c with next := s }
+
+theorem absorbs_what_it_reads_kills_M9 :
+    ¬ (∀ p s c, (stepNoAbsorb p s c).verdict ≠ .deny →
+        ∀ i r, firstMatch p p.rules c = some (i, r) →
+          (stepNoAbsorb p s c).next.level
+              = max s.level (if r.effect.reads then readLabel p c else 0) ∧
+          (stepNoAbsorb p s c).next.tainted = (s.tainted || r.untrusted)) := by
+  intro h
+  have h1 := h pKill {} ⟨"s", "rd", []⟩ (by decide) 0 rRd rfl
+  cases h1.2
+
 end GuardTest.Mutants

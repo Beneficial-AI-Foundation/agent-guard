@@ -20,12 +20,14 @@ The last six are about the `servers` block: how a connection names the thing a c
 | `ask_rule_needs_person` | If the first matching rule says ask, the call is never allowed, and runs only if the person approves. |
 | `allow_needs_allow_rule` | Only an allow rule can allow. |
 | `safe_allow_allowed` | And an allow rule does allow: in a session nobody has stopped, a call its rule allows runs, unless it would write below the session's level or is high impact after outsider text. Rules out an engine that denies everything. |
+| `safe_ask_asked` | And an ask rule does ask: a person is shown the call, rather than it being quietly denied. |
+| `absorbs_what_it_reads` | A call that isn't denied moves the session exactly as its rule says: the level rises to cover what it reads, and the outsider mark is set if that rule brings back outsider text. Neither more nor less. |
 | `no_exfiltration` | Every call that isn't denied writes only to labels at least as high as everything read before it by calls that ran. After reading the private repo, nothing is written to a public one. |
 | `level_monotone` | The session level never goes down, so rewording data doesn't launder it. |
 | `no_untrusted_steering` | After outsider text has been read, no high-impact call is allowed without a person. |
 | `approval_cannot_leak` | A call shown to a person is already within the leak rules, so approving it can't leak. |
 | `kill_switch` | Once a person has stopped the session, no later call runs, whatever the rules say and whoever answers `ask`. |
-| `stopped_sticky` | A stopped session stays stopped: neither `step` nor absorbing what a call read ever clears the flag. |
+| `stopped_sticky` | Only a person moves the stopped flag: neither `step` nor absorbing what a call read changes it, in either direction. |
 | `unlisted_server_names_nothing` | A server the policy doesn't list names no resource, so nothing is assumed about an undeclared connection. |
 | `flat_server_label` | A server declared `flat l` reads and writes at label `l`, whatever the call's arguments say. Reading it never pushes a session at or below `l` above `l`, and a session above `l` can't write to it. |
 | `unknown_resource_is_safe` | A resource the policy can't name is read as the highest label and written as the lowest — no call reads higher, none writes lower — so it can't launder data: a session that has read anything can't write to it, and reading it takes the session to the top. (Stated for a well-formed policy — at least one label, and every resource and flat-connection label in range. `Wire.Validate` checks all three when it decodes a rule file and nothing else builds a `Policy`, but no theorem says so yet; see `DecodePolicyWF` in [the known gaps](#known-gaps).) |

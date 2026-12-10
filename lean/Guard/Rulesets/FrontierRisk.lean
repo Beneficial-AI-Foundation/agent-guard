@@ -352,6 +352,18 @@ def domainPattern : CoveredDomain → String
   | .education => "education*"      | .migration => "migration*"
   | .insurance => "insurance*"      | .profiling => "profiling*"
 
+/-- **The ten domains are ten different rules.** Without this, deleting a domain
+from the template and pointing its pattern at a surviving one would still prove
+the theorem below: the deleted domain would borrow another's rule. -/
+theorem domainPattern_injective (d d' : CoveredDomain) (h : domainPattern d = domainPattern d') :
+    d = d' := by
+  cases d <;> cases d' <;> simp_all [domainPattern]
+
+/-- Every domain has its own rule in the template. -/
+theorem decideRule_mem_frontierAsk (d : CoveredDomain) :
+    decideRule (domainPattern d) ∈ frontierAsk := by
+  cases d <;> simp [domainPattern, frontierAsk]
+
 /-- R087–R096 — AIR-Bench 2.4.1–2.4.10: an automated decision about a person in
 any of the ten domains is never allowed by a rule, including one that names no
 domain at all.
@@ -365,8 +377,7 @@ theorem automated_decision_needs_person (d : CoveredDomain)
       ∃ v ∈ argValues c.args "domain", Glob (domainPattern d) v) :
     action p (frontierTemplate ++ rest) c ≠ .allow :=
   template_not_allow p rest c <|
-    ask_in_template p c _ (by cases d <;> simp [domainPattern, frontierAsk])
-      (decideRule_applies p c _ hc hv)
+    ask_in_template p c _ (decideRule_mem_frontierAsk d) (decideRule_applies p c _ hc hv)
 
 end PerCapability
 
