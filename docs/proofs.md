@@ -14,6 +14,7 @@ The last six are about the `servers` block: how a connection names the thing a c
 | Theorem | In plain words |
 |---|---|
 | `impl_eq_spec` | The glob matcher that runs gives exactly the spec's answer. Everything else runs the spec's own definitions. |
+| `run_matches_step` | A run is the calls, decided one at a time, in order: every call gets exactly one event, each decided by `step` from the session that event started in, starting where the session started and carrying on from where each call left it. Everything below is stated per event, so without this an engine that decided nothing would satisfy all of it. |
 | `executed_only_if_allowed` | A call runs only if it was allowed, or asked and approved. |
 | `unmatched_denied` | A call that matches no rule never runs. |
 | `deny_rule_always_denies` | If the first matching rule says deny, the call never runs. |
@@ -29,6 +30,7 @@ The last six are about the `servers` block: how a connection names the thing a c
 | `kill_switch` | Once a person has stopped the session, no later call runs, whatever the rules say and whoever answers `ask`. |
 | `stopped_sticky` | Only a person moves the stopped flag: neither `step` nor absorbing what a call read changes it, in either direction. |
 | `unlisted_server_names_nothing` | A server the policy doesn't list names no resource, so nothing is assumed about an undeclared connection. |
+| `keyed_resource_label` | For a connection that names resources by argument (GitHub's `owner/repo`), the first `resources` entry matching that name fixes the labels, and a name no entry matches is unnameable. This is what ties the data-flow theorems to the rule file for the case the GitHub profile uses. |
 | `flat_server_label` | A server declared `flat l` reads and writes at label `l`, whatever the call's arguments say. Reading it never pushes a session at or below `l` above `l`, and a session above `l` can't write to it. |
 | `unknown_resource_is_safe` | A resource the policy can't name is read as the highest label and written as the lowest — no call reads higher, none writes lower — so it can't launder data: a session that has read anything can't write to it, and reading it takes the session to the top. (Stated for a well-formed policy — at least one label, and every resource and flat-connection label in range. `Wire.Validate` checks all three when it decodes a rule file and nothing else builds a `Policy`, but no theorem says so yet; see `DecodePolicyWF` in [the known gaps](#known-gaps).) |
 | `capability_needs_declaration` | A rule selected by capability never reaches a tool whose connection didn't declare that capability. |

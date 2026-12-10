@@ -138,6 +138,22 @@ private theorem event_class {p : Policy} {a : Session → ToolCall → Bool} {s 
 
 theorem impl_eq_spec : ImplEqSpec := glob_correct
 
+theorem run_matches_step : RunMatchesStep := by
+  intro p a s cs
+  refine ⟨?_, fun e he => (run_facts p a cs s e he).1 ▸ ⟨rfl, ?_, ?_⟩, ?_⟩
+  · induction cs generalizing s with
+    | nil => rfl
+    | cons c cs ih => rw [run_cons]; simpa using ih _
+  · exact (run_facts p a cs s e he).2.1
+  · exact (run_facts p a cs s e he).2.2.1
+  · cases cs with
+    | nil => intro e es h; simp [run] at h
+    | cons c cs =>
+      intro e es h
+      rw [run_cons] at h
+      cases h
+      exact ⟨rfl, rfl⟩
+
 theorem executed_only_if_allowed : ExecutedOnlyIfAllowed := by
   intro p a s cs e he
   obtain ⟨-, hx, -⟩ := run_facts p a cs s e he
@@ -300,6 +316,24 @@ theorem flat_server_label : FlatServerLabel := by
     · exact hnd
     · have hle := step_dests hnd l (by simp [classify, hm, hwr, hw])
       exact absurd hle (Nat.not_le_of_lt hlt)
+
+theorem keyed_resource_label : KeyedResourceLabel := by
+  intro p c names name hres hname
+  have hk : knownLabel p c = resourceLabel p name := by
+    simp [knownLabel, hres, hname]
+  constructor
+  · intro pre rl post hsplit hpre hrl
+    have : resourceLabel p name = some rl.label := by
+      simp only [resourceLabel, hsplit, List.find?_append]
+      rw [List.find?_eq_none.mpr (by simpa using hpre)]
+      simp [hrl]
+    simp [readLabel, writeLabel, hk, this]
+  · intro hnone
+    have : resourceLabel p name = none := by
+      simp only [resourceLabel]
+      rw [List.find?_eq_none.mpr (by simpa using hnone)]
+      rfl
+    simp [readLabel, writeLabel, hk, this]
 
 private theorem unknown_resource_labels (p : Policy) (c : ToolCall)
     (h : knownLabel p c = none) : readLabel p c = p.top ∧ writeLabel p c = 0 := by

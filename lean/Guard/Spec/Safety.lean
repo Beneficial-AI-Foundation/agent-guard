@@ -61,6 +61,24 @@ trusted, not proved. -/
 def ImplEqSpec : Prop :=
   ∀ pat s : String, Impl.glob pat s = true ↔ Glob pat s
 
+/-- **A run is the calls, decided one at a time, in order.** Every call gets
+exactly one event and they come in the order the agent made them; each event's
+decision is `step` applied to the session that event started in; and the run
+starts at `s` and carries on from where each event left the session.
+
+Everything else about a run is stated as "for every event of the run", which an
+engine that returned *no* events would satisfy without deciding anything. Eleven
+of the theorems on this page go vacuous together without this one. -/
+def RunMatchesStep : Prop :=
+  ∀ p approve s cs,
+    (run p approve s cs).map Event.call = cs ∧
+    (∀ e ∈ run p approve s cs,
+      e.decision = step p e.before e.call ∧
+      e.executed = runs e.decision.verdict (approve e.before e.call) ∧
+      e.after = (if e.executed then e.decision.next else e.before)) ∧
+    (∀ e es, run p approve s cs = e :: es →
+      e.before = s ∧ es = run p approve e.after cs.tail)
+
 /-- **A call is executed if and only if it was allowed, or asked and approved.**
 This is the `enforce`-mode run model; forwarding itself is the gateway's job. -/
 def ExecutedOnlyIfAllowed : Prop :=
@@ -208,6 +226,25 @@ def FlatServerLabel : Prop :=
     (∀ s, s.level ≤ l → (step p s c).next.level ≤ l ∧ (step p s c).cause ≠ .leak) ∧
     (∀ s, l < s.level → HasRule p c (fun r => r.effect.writes = true) →
       (step p s c).verdict = .deny)
+
+/-- **A named resource takes the label the rule file gives it.** For a connection
+that names what a call touches by its arguments (GitHub's `owner/repo`): the
+first `resources` entry whose pattern matches that name fixes both labels, and a
+name no entry matches is unnameable, handled below.
+
+`ReadsAt` and `WritesAt` defer to `readLabel` and `writeLabel`, so those have to
+be pinned to the rule file or the data-flow theorems say only that the engine
+agrees with itself. `FlatServerLabel` does it for a flat connection and
+`UnknownResourceIsSafe` for an unnameable one; this is the third case, and the
+one the GitHub profile actually uses. -/
+def KeyedResourceLabel : Prop :=
+  ∀ (p : Policy) (c : ToolCall) (names : List String) (name : String),
+    serverResource p c = some (.keys names) → resourceName names c.args = some name →
+    (∀ pre rl post, p.resources = pre ++ rl :: post →
+      (∀ r ∈ pre, ¬ Glob (lower r.pat) name) → Glob (lower rl.pat) name →
+        readLabel p c = rl.label ∧ writeLabel p c = rl.label) ∧
+    ((∀ rl ∈ p.resources, ¬ Glob (lower rl.pat) name) →
+      readLabel p c = p.top ∧ writeLabel p c = 0)
 
 /-- **An unnameable resource still counts in the safe direction.** Reading it
 is treated as the highest label and writing to it as the lowest — no call reads

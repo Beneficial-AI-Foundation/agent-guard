@@ -228,4 +228,21 @@ theorem absorbs_what_it_reads_kills_M9 :
   have h1 := h pKill {} ⟨"s", "rd", []⟩ (by decide) 0 rRd rfl
   cases h1.2
 
+/-! ## M10: the run decides nothing at all
+
+Every trace property is "for every event of the run", so a `run` that returns no
+events satisfies all of them without deciding a single call. Eleven of the
+statements went vacuous together, and nothing in the suite noticed until
+`RunMatchesStep` required the calls back. -/
+
+def runEmpty (_ : Policy) (_ : Session → ToolCall → Bool) :
+    Session → List ToolCall → List Event
+  | _, _ => []
+
+theorem run_matches_step_kills_M10 :
+    ¬ (∀ p a s cs, (runEmpty p a s cs).map Event.call = cs) := by
+  intro h
+  have h1 := h pKill never {} [⟨"s", "rd", []⟩]
+  simp [runEmpty] at h1
+
 end GuardTest.Mutants
