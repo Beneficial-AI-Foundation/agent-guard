@@ -59,7 +59,9 @@ class Guard:
                 try:
                     answer = await self._ask_person(s, call, d)
                 except BaseException:  # the agent hung up while a person was deciding
-                    self._event(s, call, d, "cancelled", s.state, s.state)
+                    # Distinct from "cancelled in flight": this one never reached
+                    # the upstream server, and the audit has to say which.
+                    self._event(s, call, d, "abandoned waiting", s.state, s.state)
                     raise
                 if answer == "approved":
                     return await self._forward(s, call, d, "approved")
@@ -91,13 +93,14 @@ class Guard:
                 is_error=True,
             )
             outcome = "upstream error"
-        except BaseException:  # cancelled: the agent hung up, the call still ran
-            outcome = "cancelled"
+        except BaseException:  # the agent hung up with the call already dispatched
+            outcome = "cancelled in flight"
             raise
         finally:
             # Whatever happened here, the upstream server may have run the call, so
-            # the session absorbs it and the audit records it. `CancelledError` is a
-            # `BaseException`, so only `finally` catches a client that hung up.
+            # the session absorbs it and the audit records it as having maybe run.
+            # `CancelledError` is a `BaseException`, so only `finally` catches a
+            # client that hung up.
             self._absorb(s, call, d, outcome, before, result)
         return result
 

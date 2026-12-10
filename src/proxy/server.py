@@ -110,7 +110,9 @@ class Gateway:
         The token has to be *checked* for it to name anyone. Without
         `AGENTGUARD_GATEWAY_TOKEN` nothing authenticates the request, so a caller
         that can set headers could mint a fresh session on every call by varying
-        `Authorization`. Tokenless HTTP therefore shares one session.
+        `Authorization`. Tokenless HTTP therefore shares one session. With a
+        token, `BearerCheck` has already required exactly one `Authorization`
+        header and checked it, so the value read here is the one that passed.
         """
         request = getattr(ctx, "request", None)
         headers = getattr(request, "headers", None)
@@ -203,7 +205,14 @@ async def serve_stdio(gw: Gateway) -> None:
 
 
 class BearerCheck:
-    """Requires `Authorization: Bearer <token>` on the MCP endpoint."""
+    """Requires exactly one `Authorization: Bearer <token>` on the MCP endpoint.
+
+    Exactly one, because the token also names the session. Reading a repeated
+    header two ways is how a caller gets authenticated by one value and keyed on
+    another: a dict of the ASGI list keeps the last, Starlette's `Headers.get`
+    returns the first. Rather than have both sides agree on which to pick, there
+    is only ever one to pick.
+    """
 
     def __init__(self, app: ASGIApp, token: str | None) -> None:
         self.app = app
@@ -211,9 +220,9 @@ class BearerCheck:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if self.token and scope["type"] == "http" and scope["path"].startswith("/mcp"):
-            headers = dict(scope.get("headers") or [])
-            got = headers.get(b"authorization", b"").decode()
-            if not secrets.compare_digest(got, f"Bearer {self.token}"):
+            got = [v for k, v in scope.get("headers") or [] if k == b"authorization"]
+            want = f"Bearer {self.token}".encode()
+            if len(got) != 1 or not secrets.compare_digest(got[0], want):
                 await JSONResponse({"error": "missing or wrong AgentGuard token"}, 401)(
                     scope, receive, send
                 )

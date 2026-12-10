@@ -19,6 +19,7 @@ from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from starlette.types import ASGIApp
 
+from agentguard.audit import fingerprint
 from agentguard.profile import loader
 from agentguard.profile.mcp_json import ServerConfig
 from agentguard.proxy.server import Gateway, http_app
@@ -343,6 +344,30 @@ def test_http_gateway_with_token(tmp_path: Path) -> None:
     run(go)
 
 
+def test_repeated_authorization_header_is_refused(tmp_path: Path) -> None:
+    """The token authenticates the caller *and* names its session, so it has to be
+    read once. A dict of the ASGI header list keeps the last `Authorization`;
+    Starlette's `Headers.get` returns the first. A caller sending both could pass
+    the check on one and be keyed on the other, minting a session per request."""
+
+    async def go() -> None:
+        async with gateway(tmp_path) as (gw, _), serving(http_app(gw, "s3cret")) as url:
+            async with httpx2.AsyncClient() as raw:
+                body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+                decoy = [("authorization", "Bearer decoy"), ("authorization", "Bearer s3cret")]
+                assert (await raw.post(url, json=body, headers=decoy)).status_code == 401
+                twice = [("authorization", "Bearer s3cret")] * 2
+                assert (await raw.post(url, json=body, headers=twice)).status_code == 401
+            # the real client, with one header, still works
+            async with as_agent(url, "Bearer s3cret") as agent:
+                assert not (await agent.call_tool("publish", {**PUB, "body": "hi"})).is_error
+            assert [s.key for s in gw.sessions.all()] == [
+                "agent-" + fingerprint("Bearer s3cret")[7:15]
+            ]
+
+    run(go)
+
+
 def test_tokenless_http_headers_cannot_reset_the_session(tmp_path: Path) -> None:
     """Without `AGENTGUARD_GATEWAY_TOKEN` nothing checks `Authorization`, so it
     cannot name an agent either: a caller that varies it must not get a fresh
@@ -377,7 +402,10 @@ def test_hanging_up_while_asking_closes_the_audit(tmp_path: Path) -> None:
                 await task
             assert not gw.approvals.pending()
             assert received() == []  # nothing reached the server
-            assert [e.get("outcome") for e in gw.feed.since(0)][-2:] == ["waiting", "cancelled"]
+            assert [e.get("outcome") for e in gw.feed.since(0)][-2:] == [
+                "waiting",
+                "abandoned waiting",
+            ]
 
     run(go)
 
@@ -400,6 +428,6 @@ def test_cancelled_call_still_absorbs_and_logs(tmp_path: Path) -> None:
                 await gw.guard.call(s, "read_doc", PRIV)
             assert s.state.level == 1  # the private read counted
             last = gw.feed.since(0)[-1]
-            assert (last["tool"], last["outcome"]) == ("read_doc", "cancelled")
+            assert (last["tool"], last["outcome"]) == ("read_doc", "cancelled in flight")
 
     run(go)
