@@ -320,6 +320,10 @@ def cmd_try(args: argparse.Namespace) -> int:
         from .proxy.upstream import Upstreams
 
         async with AsyncExitStack() as stack:
+            # Lean validates the rule file first, so the listing can't describe a
+            # policy the worker would refuse. `decide` goes through it already.
+            async with Worker() as w:
+                await w.load(profile.policy)
             up = Upstreams(profile.servers)
             await up.start(stack)
             rules = profile.policy.get("rules", [])

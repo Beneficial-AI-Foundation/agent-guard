@@ -178,6 +178,28 @@ def test_try_lists_capability_rules(tmp_path: Path, env: dict[str, str]) -> None
     assert "write_data" not in lines["delete_doc"] and "send_message" not in lines["delete_doc"]
 
 
+def test_try_listing_validates_the_rule_file(tmp_path: Path, env: dict[str, str]) -> None:
+    """The listing describes what the rules decide, so it has to be a rule file the
+    worker would accept. The schema allows a label name `labels:` doesn't list;
+    Lean is what catches it."""
+    folder = tmp_path / "bad"
+    folder.mkdir()
+    (folder / "mcp.json").write_text(
+        json.dumps({"servers": {"echo": {"command": sys.executable, "args": [str(ECHO)]}}})
+    )
+    (folder / "rules.yaml").write_text(
+        "labels: [public]\n"
+        "resources:\n"
+        "  - { match: '*/secrets', label: classified }\n"
+        "rules:\n"
+        "  - { tool: 'echo.*', action: allow }\n"
+    )
+    r = run("try", "--profile", str(folder), env=env)
+    assert r.returncode == 1 and "Traceback" not in r.stderr, r.stderr
+    assert '"classified" is not in labels' in r.stderr
+    assert "WHAT THE RULES SAY" not in r.stdout  # nothing described
+
+
 def test_unreachable_server_is_one_line(profile: Path, env: dict[str, str]) -> None:
     (profile / "mcp.json").write_text(
         '{"servers": {"github": {"url": "http://127.0.0.1:9/mcp",'

@@ -48,6 +48,13 @@ def test_console_api(tmp_path: Path, worker_binary: Path) -> None:
                         f"/api/approvals/{pending[0]['id']}", headers=h, json={"approve": bad}
                     )
                     assert r.status_code == 400
+                # a body that isn't an object, and one that isn't JSON at all
+                r = await c.post(f"/api/approvals/{pending[0]['id']}", headers=h, json=[True])
+                assert r.status_code == 400
+                r = await c.post(
+                    f"/api/approvals/{pending[0]['id']}", headers=h, content=b"not json"
+                )
+                assert r.status_code == 400
                 assert gw.approvals.pending()  # still waiting for a person
                 r = await c.post(
                     f"/api/approvals/{pending[0]['id']}", headers=h, json={"approve": True}

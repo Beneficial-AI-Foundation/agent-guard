@@ -25,7 +25,7 @@ The rule wording and the choice of which items fit are BAIF's interpretation (No
 
 2. Copy the rules in [`frontier-risk-rules.yaml`](frontier-risk-rules.yaml) to the **top** of your profile's `rules:` list, then add your own rules after them.
 
-That declaration is the whole of the template's reach. A capability rule can never apply to a server that declared nothing (`capability_needs_declaration`), so for any single call, pasting the template at the top cannot change what an undeclared connection may do (`frontierTemplate_transparent_single_call`). Across a session it can: if the template pauses a declared call and a person approves it, the session absorbs what that call read, and a later call on the undeclared connection sees the higher level. That change is always in the safe direction — towards `ask` or `deny`, never towards `allow`.
+That declaration is the whole of the template's reach. A capability rule can never apply to a server that declared nothing (`capability_needs_declaration`), so for any single call, pasting the template at the top cannot change what an undeclared connection may do (`frontierTemplate_transparent_single_call`). Across a session it can, and in **either** direction. Pause a declared call that a person then approves, and the session absorbs what it read, so a later undeclared call sees a higher level and may be denied where it was allowed. But stop a declared read — denied by the template, or paused and rejected — and the session never absorbs it, so it stays *lower* than it would have been, and a later undeclared write to a public resource is allowed where it would have been denied as a leak. Suppressing a read is how a session stays low. The template does not make a session monotonically safer; it changes which calls run, and the level follows from that.
 
 ## What the template is, and isn't
 
@@ -33,7 +33,13 @@ That declaration is the whole of the template's reach. A capability rule can nev
 
 **The ask rules do change what a profile does**, for any tool you declared as a send or an automated decision. On the GitHub profile that is `add_issue_comment`, `issue_write` and `pull_request_review_write`.
 
-The first two are plain `allow` today, so they become `ask`. `pull_request_review_write` is the one to look at: the profile **denies** it for `APPROVE` ("agents don't approve") and allows it for `COMMENT` and `REQUEST_CHANGES`. Because the template goes first and matches on the capability, it catches all three, and an `APPROVE` that the profile denied becomes an `ask`. Prepending the template **weakens** that rule. If you want the deny kept, put it above the template rather than below. Read the two paragraphs below before adopting them.
+The first two are plain `allow` today, so they become `ask`. `pull_request_review_write` is the one to look at: the profile **denies** it for `APPROVE` ("agents don't approve") and allows it for `COMMENT` and `REQUEST_CHANGES`. Because the template goes first and matches on the capability, it catches all three, and an `APPROVE` that the profile denied becomes an `ask`. Prepending the template **weakens** that rule. If you want the deny kept, put a narrowed copy above the template:
+
+```yaml
+- { tool: github.pull_request_review_write, when: { event: APPROVE }, action: deny, note: "agents don't approve" }
+```
+
+Hoisting the profile's own deny rule instead would not do: it has no `when`, so above the template it also blocks the `COMMENT` and `REQUEST_CHANGES` reviews that the rule beneath it allows. Read the two paragraphs below before adopting them.
 
 ### Two things to know
 
