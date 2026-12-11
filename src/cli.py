@@ -316,13 +316,18 @@ def cmd_try(args: argparse.Namespace) -> int:
     async def listing() -> int:
         from contextlib import AsyncExitStack
 
-        from .monitor.reference import glob
+        from .monitor.reference import Policy, caps_of, glob
         from .proxy.upstream import Upstreams
 
         async with AsyncExitStack() as stack:
+            # Lean validates the rule file first, so the listing can't describe a
+            # policy the worker would refuse. `decide` goes through it already.
+            async with Worker() as w:
+                await w.load(profile.policy)
             up = Upstreams(profile.servers)
             await up.start(stack)
             rules = profile.policy.get("rules", [])
+            pol = Policy.from_json(profile.policy)
             print(
                 f"Connected to {', '.join(s.name for s in profile.servers)} "
                 f"({len(up.routes)} tools) · {len(rules)} rules"
@@ -330,12 +335,18 @@ def cmd_try(args: argparse.Namespace) -> int:
             print(f"{'TOOL':34} {'WHAT THE RULES SAY'}")
             for exposed, route in sorted(up.routes.items()):
                 full = f"{route.server}.{route.tool}"
+                caps = caps_of(pol, {"server": route.server, "tool": route.tool})
                 parts = []
-                for i, r in enumerate(rules, 1):
-                    if glob(r["tool"], full):  # display only; Lean decides real calls
+                for i, (r, parsed) in enumerate(zip(rules, pol.rules, strict=True), 1):
+                    # A rule may select on a capability instead of a tool name. It then
+                    # reaches only the tools this connection declared for it.
+                    if parsed.cap is not None and parsed.cap not in caps:
+                        continue
+                    if glob(parsed.tool, full):  # display only; Lean decides real calls
                         when = " ".join(f"{k}={v}" for k, v in (r.get("when") or {}).items())
-                        parts.append(f"{r['action']}{' if ' + when if when else ''} (#{i})")
-                        if not r.get("when"):
+                        cap = f" [{parsed.cap}]" if parsed.cap else ""
+                        parts.append(f"{r['action']}{cap}{' if ' + when if when else ''} (#{i})")
+                        if not when:
                             break
                 print(f"{exposed:34} {' · '.join(parts) or 'DENY (no rule)'}")
         return 0
@@ -370,7 +381,12 @@ def cmd_report(args: argparse.Namespace) -> int:
             print(
                 f"  {e['tool']:28} {why}{rule}" + (f" · {e['theorem']}" if e.get("theorem") else "")
             )
-    asked = [e for e in calls if e.get("outcome") in ("approved", "rejected", "timeout")]
+    # "approved, cancelled" still counts as answered: a person said yes.
+    asked = [
+        e
+        for e in calls
+        if str(e.get("outcome", "")).split(",")[0] in ("approved", "rejected", "timeout")
+    ]
     if asked:
         print(
             f"\nPeople answered {len(asked)} request(s): "

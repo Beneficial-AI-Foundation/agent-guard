@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from ..fixtures import echo_server
+
+ECHO = Path(echo_server.__file__)
 GITHUB_URL = "https://api.githubcopilot.com/mcp/"
 
 
@@ -117,7 +120,7 @@ def test_connect_and_doctor(tmp_path: Path, profile: Path, env: dict[str, str]) 
 
     after = run("doctor", cwd=ws, env=env)
     assert "uses AgentGuard" in after.stdout and "directly" not in after.stdout
-    assert "18 theorems" in after.stdout and "31 rules accepted" in after.stdout
+    assert "23 theorems" in after.stdout and "31 rules accepted" in after.stdout
 
 
 def test_report(tmp_path: Path, env: dict[str, str]) -> None:
@@ -142,6 +145,59 @@ def test_report(tmp_path: Path, env: dict[str, str]) -> None:
     assert "4 tool calls in 1 session(s)" in r.stdout
     assert "merge_pull_request" in r.stdout and "rule 31" in r.stdout
     assert "People answered 2 request(s)" in r.stdout
+
+
+def test_try_lists_capability_rules(tmp_path: Path, env: dict[str, str]) -> None:
+    """A rule may select on a capability instead of a tool name, as every rule in
+    the frontier-risk template does. Listing shows those rather than crashing on a
+    rule with no `tool` key."""
+    folder = tmp_path / "caps"
+    folder.mkdir()
+    (folder / "mcp.json").write_text(
+        json.dumps({"servers": {"echo": {"command": sys.executable, "args": [str(ECHO)]}}})
+    )
+    (folder / "rules.yaml").write_text(
+        "labels: [public]\n"
+        "servers:\n"
+        "  - name: echo\n"
+        "    capabilities: {send_message: [publish], write_data: [write_doc]}\n"
+        "rules:\n"
+        "  - {capability: write_data, when: {path: '**agentguard/**'}, action: deny}\n"
+        "  - {capability: send_message, action: ask}\n"
+        "  - {tool: echo.read_doc, action: allow, effect: read}\n"
+    )
+    r = run("try", "--profile", str(folder), env=env)
+    assert r.returncode == 0 and "Traceback" not in r.stderr, r.stderr
+    lines = {ln.split()[0]: ln for ln in r.stdout.splitlines() if ln.startswith("  ") is False}
+    assert "deny [write_data] if path=**agentguard/**" in lines["write_doc"]
+    assert "ask [send_message] (#2)" in lines["publish"]
+    assert lines["read_doc"].endswith("allow (#3)")
+    # A capability rule reaches only the tools the connection declared for it:
+    # delete_doc has neither capability, and no rule names it.
+    assert "DENY (no rule)" in lines["delete_doc"]
+    assert "write_data" not in lines["delete_doc"] and "send_message" not in lines["delete_doc"]
+
+
+def test_try_listing_validates_the_rule_file(tmp_path: Path, env: dict[str, str]) -> None:
+    """The listing describes what the rules decide, so it has to be a rule file the
+    worker would accept. The schema allows a label name `labels:` doesn't list;
+    Lean is what catches it."""
+    folder = tmp_path / "bad"
+    folder.mkdir()
+    (folder / "mcp.json").write_text(
+        json.dumps({"servers": {"echo": {"command": sys.executable, "args": [str(ECHO)]}}})
+    )
+    (folder / "rules.yaml").write_text(
+        "labels: [public]\n"
+        "resources:\n"
+        "  - { match: '*/secrets', label: classified }\n"
+        "rules:\n"
+        "  - { tool: 'echo.*', action: allow }\n"
+    )
+    r = run("try", "--profile", str(folder), env=env)
+    assert r.returncode == 1 and "Traceback" not in r.stderr, r.stderr
+    assert '"classified" is not in labels' in r.stderr
+    assert "WHAT THE RULES SAY" not in r.stdout  # nothing described
 
 
 def test_unreachable_server_is_one_line(profile: Path, env: dict[str, str]) -> None:

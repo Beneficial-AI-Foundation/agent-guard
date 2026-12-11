@@ -169,4 +169,23 @@ structure Policy where
 def Policy.top (p : Policy) : Label :=
   p.labelCount - 1
 
+/-- **A policy that makes sense.** There is at least one label, and every label
+a resource or a flat connection names is one of them.
+
+Without this, "the highest label" means nothing: a policy with no labels at all
+has `top = 0`, so reading an unnameable resource would come out *below* a
+resource declared at 5 rather than above everything.
+
+`Guard.Wire.Validate` checks all three when it decodes a rule file, and that is
+the only way a `Policy` reaches the worker — but no theorem says so yet, so for
+now this hypothesis is discharged by reading `Validate.lean` rather than by the
+proof. `DecodePolicyWF` is the statement that would close it. -/
+structure PolicyWF (p : Policy) : Prop where
+  /-- At least one label, so `top` is a real label. -/
+  pos : 0 < p.labelCount
+  /-- Every resource label is in range. -/
+  res : ∀ r ∈ p.resources, r.label < p.labelCount
+  /-- Every flat connection's label is in range. -/
+  flat : ∀ sv ∈ p.servers, ∀ l, sv.resource = some (.flat l) → l < p.labelCount
+
 end Guard

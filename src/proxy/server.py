@@ -66,6 +66,9 @@ class Gateway:
             self.emit,
         )
         self.default_session = "stdio"
+        #: The bearer token this gateway checks, when serving HTTP with one.
+        #: Empty is the same as unset. Set by `http_app`, the only HTTP entry.
+        self.gateway_token: str | None = None
 
     @classmethod
     @asynccontextmanager
@@ -104,12 +107,21 @@ class Gateway:
         `agentguard stdio` process, and one per gateway token over HTTP. Merging
         calls into one session only ever raises the level, so it is the safe choice.
         A person can end a session from the console.
+
+        The token has to be *checked* for it to name anyone. Without
+        `AGENTGUARD_GATEWAY_TOKEN` nothing authenticates the request, so a caller
+        that can set headers could mint a fresh session on every call by varying
+        `Authorization`. Tokenless HTTP therefore shares one session.
+
+        With a token, the key comes from the token this gateway checked against,
+        never from the request. Reading the header again is what let a caller
+        send two of them and be authenticated on one while keyed on the other.
         """
+        if self.gateway_token:
+            return "agent-" + fingerprint(self.gateway_token)[7:15]
         request = getattr(ctx, "request", None)
-        headers = getattr(request, "headers", None)
-        if headers is not None:
-            auth = headers.get("authorization")
-            return "agent-" + fingerprint(auth)[7:15] if auth else "http"
+        if getattr(request, "headers", None) is not None:
+            return "http"
         return self.default_session
 
     def end_session(self, key: str) -> bool:
@@ -194,7 +206,14 @@ async def serve_stdio(gw: Gateway) -> None:
 
 
 class BearerCheck:
-    """Requires `Authorization: Bearer <token>` on the MCP endpoint."""
+    """Requires exactly one `Authorization: Bearer <token>` on the MCP endpoint.
+
+    Exactly one, because the token also names the session. Reading a repeated
+    header two ways is how a caller gets authenticated by one value and keyed on
+    another: a dict of the ASGI list keeps the last, Starlette's `Headers.get`
+    returns the first. Rather than have both sides agree on which to pick, there
+    is only ever one to pick.
+    """
 
     def __init__(self, app: ASGIApp, token: str | None) -> None:
         self.app = app
@@ -202,9 +221,9 @@ class BearerCheck:
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if self.token and scope["type"] == "http" and scope["path"].startswith("/mcp"):
-            headers = dict(scope.get("headers") or [])
-            got = headers.get(b"authorization", b"").decode()
-            if not secrets.compare_digest(got, f"Bearer {self.token}"):
+            got = [v for k, v in scope.get("headers") or [] if k == b"authorization"]
+            want = f"Bearer {self.token}".encode()
+            if len(got) != 1 or not secrets.compare_digest(got[0], want):
                 await JSONResponse({"error": "missing or wrong AgentGuard token"}, 401)(
                     scope, receive, send
                 )
@@ -213,6 +232,9 @@ class BearerCheck:
 
 
 def http_app(gw: Gateway, token: str | None) -> ASGIApp:
+    # An empty token disables `BearerCheck`, so it must not name a session either.
+    gw.gateway_token = token or None
+
     async def healthz(request: Request) -> Response:
         return JSONResponse({"ok": True})
 

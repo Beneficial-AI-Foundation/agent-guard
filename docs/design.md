@@ -33,7 +33,7 @@ Why AgentGuard is built the way it is. What the pieces are: [architecture.md](ar
 
 - **A fine-grained token in the profile's `.env`**, limited to the repositories the agent may touch, sent as the `Authorization` header exactly as VS Code's `mcp.json` would. The agent never sees it, and it is never logged.
 - **No sign-in flow of its own.** An earlier version had GitHub App device-flow and OAuth sign-in with a keychain token store; the real-GitHub test showed a token is all that's needed, so that code was removed.
-- **Agents connecting to AgentGuard** over HTTP need no token by default (the gateway listens on 127.0.0.1). Setting `AGENTGUARD_GATEWAY_TOKEN` makes the gateway require it as a bearer token.
+- **Agents connecting to AgentGuard** over HTTP need no token by default (the gateway listens on 127.0.0.1). Setting `AGENTGUARD_GATEWAY_TOKEN` makes the gateway require it as a bearer token, and is what names the session over HTTP; without it every HTTP caller shares one session, because an unchecked header can't name an agent.
 
 ## The console
 
