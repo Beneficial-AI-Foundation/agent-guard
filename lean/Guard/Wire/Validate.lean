@@ -160,8 +160,30 @@ def decodeResourceLabel (labels : List String) (i : Nat) (j : Json) :
   | some l => pure { pat, label := l }
   | none => throw s!"{what}.label: \"{name}\" is not in labels {labels}"
 
+/-- Is the assembled policy well formed? The pieces above already guarantee this
+— `decodeLabels` rejects an empty list, and both label lookups go through
+`labels.idxOf?` — but checking it once more on the result is what makes
+`decodePolicy_wf` provable without reasoning through the loops below, and keeps
+it provable if those loops change. -/
+def policyWF (p : Policy) : Bool :=
+  0 < p.labelCount
+    && p.resources.all (fun r => r.label < p.labelCount)
+    && p.servers.all (fun sv =>
+        match sv.resource with
+        | some (.flat l) => l < p.labelCount
+        | _ => true)
+
+theorem policyWF_sound {p : Policy} (h : policyWF p = true) : PolicyWF p := by
+  simp only [policyWF, Bool.and_eq_true, decide_eq_true_eq, List.all_eq_true] at h
+  obtain ⟨⟨hpos, hres⟩, hflat⟩ := h
+  refine ⟨hpos, fun r hr => ?_, fun sv hsv l hl => ?_⟩
+  · simpa using hres r hr
+  · have := hflat sv hsv
+    rw [hl] at this
+    simpa using this
+
 /-- The whole rule file, or every problem found in it. -/
-def decodePolicy (j : Json) : Except (List String) Policy := Id.run do
+def decodePolicyParts (j : Json) : Except (List String) Policy := Id.run do
   let mut errs : Array String := #[]
   if let .error e := checkKeys j "rule file"
       ["labels", "resources", "servers", "rules", "version"] then
@@ -203,5 +225,23 @@ def decodePolicy (j : Json) : Except (List String) Policy := Id.run do
                  servers := servers.toList, rules := rules.toList }
   else
     return .error errs.toList
+
+/-- The whole rule file, or every problem found in it. Every policy this returns
+is well formed (`decodePolicy_wf`), which is the hypothesis `UnknownResourceIsSafe`
+takes, and nothing else builds a `Policy` the worker will run. -/
+def decodePolicy (j : Json) : Except (List String) Policy :=
+  match decodePolicyParts j with
+  | .ok p => if policyWF p then .ok p else .error ["rule file: a label is out of range"]
+  | .error e => .error e
+
+theorem decodePolicy_wf {j : Json} {p : Policy} (h : decodePolicy j = .ok p) : PolicyWF p := by
+  unfold decodePolicy at h
+  split at h
+  · split at h
+    · rename_i hc
+      cases h
+      exact policyWF_sound hc
+    · simp at h
+  · simp at h
 
 end Guard.Wire

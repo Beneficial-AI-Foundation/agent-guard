@@ -9,6 +9,7 @@ when a catch-all allow follows the template.
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -63,10 +64,43 @@ def yaml_template() -> list[Entry]:
     return [(r["capability"], r["action"], dict(r.get("when", {}))) for r in policy["rules"]]
 
 
+#: What `denyCap`, `askCap` and `guardConfigByPath` set for the fields a rule file
+#: may omit. A rule file that omits them takes the schema's defaults, which are
+#: these; if either side moves, `test_rule_fields_match_lean` fails.
+LEAN_DEFAULTS = {"tool": "**", "effect": "readwrite", "source": "untrusted", "impact": "high"}
+
+CONSTRUCTOR = re.compile(r"def (denyCap|askCap|guardConfigByPath).*?: Rule :=\s*\{(.*?)\}", re.S)
+
+
 def test_yaml_matches_lean() -> None:
     lean = lean_template()
     assert len(lean) == 20
     assert yaml_template() == lean
+
+
+def test_rule_fields_match_lean() -> None:
+    """Capability, action and `when` are only three of a rule's seven fields. The
+    other four are set by the constructors in Lean and omitted in the rule file,
+    where they take the schema's defaults. Both sides are pinned here, so a change
+    to either shows up as a failure rather than as silent drift."""
+    text = LEAN.read_text()
+    found = dict(CONSTRUCTOR.findall(text))
+    assert set(found) == {"denyCap", "askCap", "guardConfigByPath"}
+    for name, body in found.items():
+        fields = dict(re.findall(r"(\w+)\s*:=\s*([^,\n}]+)", body))
+        assert fields["tool"].strip() == '"**"', name
+        assert fields["effect"].strip() == ".readwrite", name
+        assert fields["untrusted"].strip() == "true", name
+        assert fields["highImpact"].strip() == "true", name
+
+    # The rule file leaves all four to the schema, which must agree.
+    schema = json.loads((ROOT / "schema" / "rules.schema.json").read_text())
+    props = schema["properties"]["rules"]["items"]["properties"]
+    assert props["effect"]["default"] == LEAN_DEFAULTS["effect"]
+    assert props["source"]["default"] == LEAN_DEFAULTS["source"]
+    assert props["impact"]["default"] == LEAN_DEFAULTS["impact"]
+    for r in rules.load(YAML)["rules"]:
+        assert set(r) <= {"capability", "action", "when", "note"}, r
 
 
 def test_every_capability_is_a_real_one() -> None:

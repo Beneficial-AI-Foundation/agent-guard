@@ -329,11 +329,22 @@ theorem keyed_resource_label : KeyedResourceLabel := by
     simp [knownLabel, hres, hname]
   constructor
   · intro pre rl post hsplit hpre hrl
-    have : resourceLabel p name = some rl.label := by
+    have hlab : resourceLabel p name = some rl.label := by
       simp only [resourceLabel, hsplit, List.find?_append]
       rw [List.find?_eq_none.mpr (by simpa using hpre)]
       simp [hrl]
-    simp [readLabel, writeLabel, hk, this]
+    have hread : readLabel p c = rl.label := by simp [readLabel, hk, hlab]
+    have hwrite : writeLabel p c = rl.label := by simp [writeLabel, hk, hlab]
+    refine ⟨hread, hwrite, ?_, ?_⟩
+    · intro s hlt ⟨i, r, hm, hwr⟩
+      by_cases hnd : (step p s c).verdict = .deny
+      · exact hnd
+      · have hle := step_dests hnd rl.label (by simp [classify, hm, hwr, hwrite])
+        exact absurd hle (Nat.not_le_of_lt hlt)
+    · intro s ⟨i, r, hm, hrd⟩ hnd
+      rw [step_next hnd]
+      simp only [Session.absorb, classify, hm, hrd, ↓reduceIte, hread]
+      exact Nat.le_max_right _ _
   · intro hnone
     have : resourceLabel p name = none := by
       simp only [resourceLabel]

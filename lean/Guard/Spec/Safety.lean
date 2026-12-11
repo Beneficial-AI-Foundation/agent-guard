@@ -249,7 +249,11 @@ def KeyedResourceLabel : Prop :=
     serverResource p c = some (.keys names) → resourceName names c.args = some name →
     (∀ pre rl post, p.resources = pre ++ rl :: post →
       (∀ r ∈ pre, ¬ Glob (lower r.pat) name) → Glob (lower rl.pat) name →
-        readLabel p c = rl.label ∧ writeLabel p c = rl.label) ∧
+        readLabel p c = rl.label ∧ writeLabel p c = rl.label ∧
+        (∀ s, rl.label < s.level → HasRule p c (fun r => r.effect.writes = true) →
+          (step p s c).verdict = .deny) ∧
+        (∀ s, HasRule p c (fun r => r.effect.reads = true) → (step p s c).verdict ≠ .deny →
+          rl.label ≤ (step p s c).next.level)) ∧
     ((∀ rl ∈ p.resources, ¬ Glob (lower rl.pat) name) →
       readLabel p c = p.top ∧ writeLabel p c = 0)
 

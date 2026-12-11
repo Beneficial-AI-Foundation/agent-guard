@@ -7,7 +7,7 @@ import json
 import socket
 import sys
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -395,6 +395,38 @@ def test_tokenless_http_headers_cannot_reset_the_session(tmp_path: Path) -> None
                 r = await agent.call_tool("publish", {**PUB, "body": "KEY=…"})
                 assert r.is_error and "read private data" in text(r)
             assert [s.key for s in gw.sessions.all()] == ["http"]
+
+    run(go)
+
+
+def test_http_client_disconnect_still_absorbs_and_logs(tmp_path: Path) -> None:
+    """The same as above, driven by a real HTTP client giving up mid-call rather
+    than by cancelling the coroutine: uvicorn cancels the handler, which is a
+    `BaseException` on the `await` inside `_forward`."""
+
+    async def go() -> None:
+        async with gateway(tmp_path) as (gw, _), serving(http_app(gw, None)) as url:
+            started = asyncio.Event()
+
+            async def slow(server: str, tool: str, arguments: dict[str, Any]) -> Any:
+                started.set()
+                await asyncio.sleep(30)  # the client gives up long before this
+
+            gw.guard.upstreams.call = slow  # type: ignore[method-assign]
+            # a real client that gives up: the read never returns in time
+            http = httpx2.AsyncClient(timeout=2.0)
+            with suppress(BaseException):
+                async with Client(streamable_http_client(url, http_client=http)) as agent:
+                    await agent.call_tool("read_doc", PRIV)
+            # uvicorn notices the disconnect and cancels the handler
+            for _ in range(200):
+                if any(e.get("outcome", "").endswith("cancelled") for e in gw.feed.since(0)):
+                    break
+                await asyncio.sleep(0.05)
+            assert started.is_set()
+            rows = [e for e in gw.feed.since(0) if e.get("tool") == "read_doc"]
+            assert rows and rows[-1]["outcome"].endswith("cancelled")
+            assert gw.sessions.get("http").state.level == 1  # the private read counted
 
     run(go)
 
