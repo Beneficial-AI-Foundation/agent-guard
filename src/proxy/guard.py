@@ -94,7 +94,8 @@ class Guard:
             )
             outcome = "upstream error"
         except BaseException:  # the agent hung up with the call already dispatched
-            outcome = "cancelled in flight"
+            # Keep what the call was, so the audit still shows it was approved.
+            outcome = f"{outcome}, cancelled"
             raise
         finally:
             # Whatever happened here, the upstream server may have run the call, so

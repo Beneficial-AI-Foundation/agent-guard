@@ -203,13 +203,19 @@ theorem safe_allow_allowed : SafeAllowAllowed := by
   simp [step, hs, classify, hm, ha, hdest, htaint]
 
 theorem safe_ask_asked : SafeAskAsked := by
-  intro p s c hs i r hm ha hwr
-  have hdest : ((if r.effect.writes = true then [writeLabel p c] else []).any
-      (fun x => decide (x < s.level))) = false := by
+  have hd : ∀ (p : Policy) (s : Session) (c : ToolCall) (r : Rule),
+      (r.effect.writes = true → s.level ≤ writeLabel p c) →
+      ((if r.effect.writes = true then [writeLabel p c] else []).any
+        (fun x => decide (x < s.level))) = false := by
+    intro p s c r hwr
     cases h : r.effect.writes
     · rfl
     · simp [Nat.not_lt_of_ge (hwr h)]
-  simp [step, hs, classify, hm, ha, hdest]
+  constructor
+  · intro p s c hs i r hm ha hwr
+    simp [step, hs, classify, hm, ha, hd p s c r hwr]
+  · intro p s c hs ht i r hm ha hh hwr
+    simp [step, hs, ht, classify, hm, ha, hh, hd p s c r hwr]
 
 theorem absorbs_what_it_reads : AbsorbsWhatItReads := by
   intro p s c hnd i r hm

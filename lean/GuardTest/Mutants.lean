@@ -12,12 +12,20 @@ by the broken one, and proves the result is false.
 
 **What this does and does not catch.** The specs are written against the real
 `step` and `run`, so a mutant cannot be substituted into them; each theorem here
-carries its own copy of the statement. Keeping the two in step is a reviewer's
-job, not the build's. What the build does catch is the engine changing: weaken
-`classify` or `step` and the proofs in `Guard.Proofs.Safety` fail. What no
-mechanical check catches is someone weakening the statement in `Spec/Safety.lean`
-*and* the copy here together, which is the hole this file narrows rather than
-closes. Making it real would mean abstracting the specs over the engine.
+carries its own *copy* of the statement, and the copies are detached. So:
+
+* Weaken `classify`, `step` or `run` and the proofs in `Guard.Proofs.Safety`
+  fail. That the build does catch.
+* Weaken a statement in `Spec/Safety.lean` and **this file stays green** — the
+  copies do not refer to it. Not "only if both are weakened together": weakening
+  the spec alone is already enough, and a reviewer is the only thing that
+  notices.
+
+So these are demonstrations that today's statements have teeth, not regression
+tests that keep them. Making them real means parameterising the affected specs
+over the engine — a `step`/`run` pair, or a small `Engine` structure —
+instantiated with the real one in `Safety.lean` and with each broken one here.
+That is tracked in `docs/proofs.md` under Known gaps.
 -/
 
 namespace GuardTest.Mutants
@@ -88,10 +96,14 @@ def runM1 (p : Policy) (a : Session → ToolCall → Bool) : Session → List To
     { call := c, before := s, decision := d, executed := ex, after := s' } :: runM1 p a s' cs
 
 theorem no_exfiltration_kills_M1 :
-    ¬ (∀ p a s cs, ∀ e ∈ runM1 p a s cs, e.decision.verdict ≠ .deny →
-        ∀ d, WritesAt p e.call d → s.level ≤ d) := by
+    ¬ (∀ p a s cs,
+        (∀ e ∈ runM1 p a s cs, e.decision.verdict ≠ .deny →
+          ∀ d, WritesAt p e.call d → s.level ≤ d) ∧
+        (runM1 p a s cs).Pairwise (fun e₁ e₂ =>
+          e₁.executed = true → e₂.decision.verdict ≠ .deny →
+            ∀ l d, ReadsAt p e₁.call l → WritesAt p e₂.call d → l ≤ d)) := by
   intro h
-  have h1 := h pKill never { level := 1 } [⟨"s", "wr", []⟩]
+  have h1 := (h pKill never { level := 1 } [⟨"s", "wr", []⟩]).1
   have hmem : _ ∈ runM1 pKill never { level := 1 } [⟨"s", "wr", []⟩] := List.mem_cons_self ..
   have hle := h1 _ hmem (by decide) 0 ⟨⟨1, rWr, rfl, rfl⟩, rfl⟩
   cases hle
@@ -106,10 +118,14 @@ theorem approval_cannot_leak_kills_M1 :
   cases hle
 
 theorem no_untrusted_steering_kills_M1 :
-    ¬ (∀ p a s cs, s.tainted = true → ∀ e ∈ runM1 p a s cs,
-        HighImpact p e.call → e.decision.verdict ≠ .allow) := by
+    ¬ (∀ p a s cs,
+        (s.tainted = true → ∀ e ∈ runM1 p a s cs,
+          HighImpact p e.call → e.decision.verdict ≠ .allow) ∧
+        (runM1 p a s cs).Pairwise (fun e₁ e₂ =>
+          e₁.executed = true → Outsider p e₁.call →
+            HighImpact p e₂.call → e₂.decision.verdict ≠ .allow)) := by
   intro h
-  have h1 := h pKill never { tainted := true } [⟨"s", "wr", []⟩] rfl
+  have h1 := (h pKill never { tainted := true } [⟨"s", "wr", []⟩]).1 rfl
   have hmem : _ ∈ runM1 pKill never { tainted := true } [⟨"s", "wr", []⟩] := List.mem_cons_self ..
   exact h1 _ hmem ⟨1, rWr, rfl, rfl⟩ (by decide)
 
@@ -143,9 +159,14 @@ def stepM6 (p : Policy) (s : Session) (c : ToolCall) : Decision :=
   if s.stopped then { d with next := { s with stopped := false } } else d
 
 theorem stopped_sticky_kills_M6 :
-    ¬ (∀ p s c, s.stopped = true → (stepM6 p s c).next.stopped = true) := by
+    ¬ ((∀ p s c, (stepM6 p s c).next.stopped = s.stopped) ∧
+       (∀ (s : Session) (k : Class), (s.absorb k).stopped = s.stopped) ∧
+       (∀ p approve s cs, s.stopped = true →
+         ∀ e ∈ run p approve s cs,
+           e.before.stopped = true ∧ e.decision.next.stopped = true
+             ∧ e.after.stopped = true)) := by
   intro h
-  have h1 := h pKill { stopped := true } ⟨"s", "rd", []⟩ rfl
+  have h1 := h.1 pKill { stopped := true } ⟨"s", "rd", []⟩
   simp [stepM6] at h1
 
 /-! ## M3: the ten automated-decision rules are deleted
@@ -204,9 +225,14 @@ def stepStopAll (p : Policy) (s : Session) (c : ToolCall) : Decision :=
   { d with next := { d.next with stopped := true } }
 
 theorem stopped_sticky_kills_M8 :
-    ¬ (∀ p s c, (stepStopAll p s c).next.stopped = s.stopped) := by
+    ¬ ((∀ p s c, (stepStopAll p s c).next.stopped = s.stopped) ∧
+       (∀ (s : Session) (k : Class), (s.absorb k).stopped = s.stopped) ∧
+       (∀ p approve s cs, s.stopped = true →
+         ∀ e ∈ run p approve s cs,
+           e.before.stopped = true ∧ e.decision.next.stopped = true
+             ∧ e.after.stopped = true)) := by
   intro h
-  have h1 := h pKill {} ⟨"s", "rd", []⟩
+  have h1 := h.1 pKill {} ⟨"s", "rd", []⟩
   simp [stepStopAll] at h1
 
 /-! ## M9: nothing is ever absorbed

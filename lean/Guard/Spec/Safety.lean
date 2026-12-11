@@ -130,12 +130,19 @@ def SafeAllowAllowed : Prop :=
 /-- **An ask rule really does ask.** The same for `ask`: a person is shown the
 call rather than the call being quietly denied. Without this, an engine that
 turned every `ask` into a `deny` would satisfy everything else here — nothing
-unsafe, and nobody ever asked. -/
+unsafe, and nobody ever asked.
+
+Both routes to a person: the rule saying `ask`, and a high-impact call in a
+session that has read outsider text. -/
 def SafeAskAsked : Prop :=
-  ∀ (p : Policy) (s : Session) (c : ToolCall), s.stopped = false →
+  (∀ (p : Policy) (s : Session) (c : ToolCall), s.stopped = false →
     ∀ i r, firstMatch p p.rules c = some (i, r) → r.action = .ask →
       (r.effect.writes = true → s.level ≤ writeLabel p c) →
-      (step p s c).verdict = .ask ∧ (step p s c).cause = .rule
+      (step p s c).verdict = .ask ∧ (step p s c).cause = .rule) ∧
+  (∀ (p : Policy) (s : Session) (c : ToolCall), s.stopped = false → s.tainted = true →
+    ∀ i r, firstMatch p p.rules c = some (i, r) → r.action = .allow → r.highImpact = true →
+      (r.effect.writes = true → s.level ≤ writeLabel p c) →
+      (step p s c).verdict = .ask ∧ (step p s c).cause = .untrusted)
 
 /-- **A call that is not denied is absorbed, exactly.** What one step does to the
 session: the level rises to cover what the deciding rule says the call reads, and

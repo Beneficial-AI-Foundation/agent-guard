@@ -123,6 +123,7 @@ def main : IO UInt32 := do
   if !drift.isEmpty then
     IO.eprintln s!"check-axioms: {drift.size} advertised theorems do not match their statements"
     return 1
-  IO.println s!"✓ {checked} Guard declarations checked: no sorry, standard axioms only"
+  IO.println s!"✓ {checked} named Guard declarations checked (internals excluded): \
+no sorry, standard axioms only"
   IO.println s!"✓ {advertised} advertised theorems match their Guard.Spec.Safety statements"
   return 0

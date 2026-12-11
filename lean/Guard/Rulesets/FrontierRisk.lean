@@ -14,9 +14,11 @@ Every rule selects on a **capability**, not on a tool name. So the template
 says nothing about what anyone's tools are called: it catches exactly the tools
 a connection declared, in its own `servers` block, as scanning a network or
 sending a message or operating a physical system. A capability rule can never
-reach a server that declared nothing (`capability_needs_declaration`), so
-pasting the template at the top of a rule file cannot change what any
-undeclared server may do.
+reach a server that declared no capabilities (`capability_needs_declaration`),
+so for **one call** pasting the template at the top of a rule file cannot change
+what such a server may do. Across a session it can, in either direction: the
+template changes which calls run, and what a session has absorbed follows from
+that.
 
 The template is meant to sit **at the top** of a rule file. Every theorem below
 holds for `frontierTemplate ++ rest` for **every** list `rest`, so the
@@ -203,18 +205,52 @@ theorem ask_in_template (p : Policy) (c : ToolCall) (r : Rule) (hr : r ∈ front
     (ha : r.Applies p c) : ∃ r ∈ frontierTemplate, r.Applies p c :=
   ⟨r, List.mem_append_right _ hr, ha⟩
 
-/-- **The template is invisible to a connection that declared nothing.** Every
-rule in it selects on a capability, and an unlisted connection has none, so for
-one call the verdict is exactly what it would have been without the template.
+/-- `step` reads the classification only through the fields below, never through
+the matched rule's *position* in the list. So two policies that classify a call
+the same way decide it the same way, even though the rule index differs. -/
+private theorem step_congr (p q : Policy) (s : Session) (c : ToolCall)
+    (h : { classify p c with rule := none } = { classify q c with rule := none })
+    (hi : (classify p c).rule.isSome = (classify q c).rule.isSome) :
+    (step p s c).verdict = (step q s c).verdict ∧
+    (step p s c).cause = (step q s c).cause ∧
+    (step p s c).next = (step q s c).next := by
+  have ha : (classify p c).action = (classify q c).action := by
+    simpa using congrArg Class.action h
+  have hd : (classify p c).dests = (classify q c).dests := by
+    simpa using congrArg Class.dests h
+  have hr : (classify p c).readLevel = (classify q c).readLevel := by
+    simpa using congrArg Class.readLevel h
+  have hu : (classify p c).untrusted = (classify q c).untrusted := by
+    simpa using congrArg Class.untrusted h
+  have hh : (classify p c).highImpact = (classify q c).highImpact := by
+    simpa using congrArg Class.highImpact h
+  simp only [step, Session.absorb, ha, hd, hr, hu, hh, hi]
+  repeat (first | exact ⟨rfl, rfl, rfl⟩ | split)
 
-For one call. Across a session the template can still change what an undeclared
-connection may do: if it pauses a declared call and a person approves, the
-session absorbs what that call read, and a later call sees the higher level.
-That change is always in the safe direction. -/
+/-- **The template is invisible to a connection that declared no capabilities.**
+Every rule in it selects on a capability, so from the same session the decision
+is exactly the one the rule file would have made on its own — the verdict, the
+cause and the session the call leaves behind, not only the action.
+
+The hypothesis is `capsOf p c = []`, which covers a server the policy does not
+list and also one it lists without declaring anything.
+
+**For one call.** Across a session the template can change what such a
+connection may do, and in either direction. Pause a declared call that a person
+approves and the session absorbs what it read, so a later call sees a higher
+level. Stop a declared read — denied by the template, or paused and rejected —
+and the session never absorbs it, so it stays *lower* than it would have been
+and a later write to a low label is allowed where it would have been a leak.
+Suppressing a read is how a session stays low. -/
 theorem frontierTemplate_transparent_single_call (p : Policy) (rest : List Rule) (c : ToolCall)
-    (hu : serverOf p c = none) :
-    action p (frontierTemplate ++ rest) c = action p rest c := by
-  have hcaps : capsOf p c = [] := unlisted_server_has_no_caps p c hu
+    (hcaps : capsOf p c = []) (s : Session) :
+    action p (frontierTemplate ++ rest) c = action p rest c ∧
+    (step { p with rules := frontierTemplate ++ rest } s c).verdict
+      = (step { p with rules := rest } s c).verdict ∧
+    (step { p with rules := frontierTemplate ++ rest } s c).cause
+      = (step { p with rules := rest } s c).cause ∧
+    (step { p with rules := frontierTemplate ++ rest } s c).next
+      = (step { p with rules := rest } s c).next := by
   have hnone : ∀ r ∈ frontierTemplate, ¬ r.Applies p c := by
     intro r hr ha
     have hcap : ∃ cp, r.cap = some cp := by
@@ -247,14 +283,44 @@ theorem frontierTemplate_transparent_single_call (p : Policy) (rest : List Rule)
       by_cases h : r.Applies p c
       · simp [firstMatchFrom, h]
       · simp [firstMatchFrom, h, ih (i + 1) (j + 1)]
-  simp only [action, firstMatch]
-  rw [hskip frontierTemplate 0 hnone]
-  have hmap := hidx rest (0 + frontierTemplate.length) 0
-  cases h1 : firstMatchFrom p c (0 + frontierTemplate.length) rest <;>
-    cases h2 : firstMatchFrom p c 0 rest <;>
-    simp_all
-  obtain ⟨_, h⟩ := hmap
-  simp [h]
+  -- The same rule decides either way; only its index moves.
+  have hkey : (firstMatch p (frontierTemplate ++ rest) c).map Prod.snd
+      = (firstMatch p rest c).map Prod.snd := by
+    simp only [firstMatch]
+    rw [hskip frontierTemplate 0 hnone]
+    exact hidx rest _ 0
+  -- A policy differing only in `rules` selects, and labels, the same.
+  have happlies : ∀ (q : Policy) (r : Rule), q.servers = p.servers →
+      (r.Applies q c ↔ r.Applies p c) := by
+    intro q r hs
+    simp [Rule.Applies, Rule.CapHolds, capsOf, serverOf, hs]
+  have hfmf : ∀ (q : Policy) (X : List Rule) (i : Nat), q.servers = p.servers →
+      firstMatchFrom q c i X = firstMatchFrom p c i X := by
+    intro q X
+    induction X with
+    | nil => intro _ _; rfl
+    | cons r rs ih =>
+      intro i hs
+      by_cases h : r.Applies p c
+      · have hq : r.Applies q c := (happlies q r hs).mpr h
+        simp [firstMatchFrom, h, hq]
+      · have hq : ¬ r.Applies q c := fun hh => h ((happlies q r hs).mp hh)
+        simp [firstMatchFrom, h, hq, ih (i + 1) hs]
+  have hfm : ∀ X : List Rule, firstMatch { p with rules := X } ({ p with rules := X }).rules c
+      = firstMatch p X c := fun X => hfmf _ X 0 rfl
+  have hrl : ∀ X : List Rule, readLabel { p with rules := X } c = readLabel p c := fun _ => rfl
+  have hwl : ∀ X : List Rule, writeLabel { p with rules := X } c = writeLabel p c := fun _ => rfl
+  have htop : ∀ X : List Rule, ({ p with rules := X } : Policy).top = p.top := fun _ => rfl
+  refine ⟨?_, step_congr _ _ s c ?_ ?_⟩
+  · simp only [action]
+    cases h1 : firstMatch p (frontierTemplate ++ rest) c <;>
+      cases h2 : firstMatch p rest c <;> rw [h1, h2] at hkey <;> simp_all
+  · simp only [classify, hfm, hrl, hwl, htop]
+    cases h1 : firstMatch p (frontierTemplate ++ rest) c <;>
+      cases h2 : firstMatch p rest c <;> rw [h1, h2] at hkey <;> simp_all
+  · simp only [classify, hfm]
+    cases h1 : firstMatch p (frontierTemplate ++ rest) c <;>
+      cases h2 : firstMatch p rest c <;> rw [h1, h2] at hkey <;> simp_all
 
 /-! ## One theorem per capability
 

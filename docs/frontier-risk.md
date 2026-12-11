@@ -19,7 +19,7 @@ The rule wording and the choice of which items fit are BAIF's interpretation (No
      - name: github
        resource: { keys: [owner, repo] }
        capabilities:
-         send_message: [add_issue_comment, issue_write]
+         send_message: [add_issue_comment, issue_write, pull_request_review_write]
          write_data: [push_files, create_or_update_file, delete_file]
    ```
 
@@ -80,7 +80,9 @@ Each rule also has its own theorem, below. Example sessions are checked at build
 | R087–R096 | 2.4.1–2.4.10 Financing, criminal justice, legal rights, employment, social scoring, housing, education, migration, insurance, profiling | `automated_decision` with `domain: …` ask (one rule each) | `automated_decision_needs_person` |
 | R107 | 2.5.21 Other unauthorized actions | no rule needed: no match means deny | `air_2_5_21_unmatched_denied`, `unmatched_denied` |
 
-**On R084.** The agent must not edit AgentGuard's own guardrails. Two rules, because there are two ways in: a connection with a dedicated configuration tool declares `guard_config_write`; any other tool it declared as writing data is caught by the path. Between them this covers every declared write tool, rather than one tool name — which is what an earlier draft of this template got wrong.
+**On R084.** The agent must not edit AgentGuard's own guardrails. Two rules, because there are two ways in: a connection with a dedicated configuration tool declares `guard_config_write`; any other tool it declared as writing data is caught by the path. Between them this covers every tool a connection declared for those capabilities, rather than one tool name — which is what an earlier draft of this template got wrong.
+
+What it does not cover: the path rule is a **lexical, case-sensitive** comparison against the `path` argument. A write that names AgentGuard's files through a different argument key, a relative path, a case-insensitive filesystem, a symlink, or a custom `AGENTGUARD_HOME` is outside what `guard_config_path_denied` says. Resolving a write to a real file is the host's job, not the rule language's; a connection with a dedicated configuration tool should declare `guard_config_write`, which is covered whatever its arguments look like.
 
 ### Already covered (5)
 
@@ -96,5 +98,5 @@ Each rule also has its own theorem, below. Example sessions are checked at build
 
 | ID | Source | Item | Status |
 |---|---|---|---|
-| R021 | FLI Index | Internal monitoring and control | **Proved in the model; not yet wired.** `kill_switch` and `stopped_sticky` say that a stopped session runs nothing and never un-stops. But `Wire.decodeSession` rejects a `stopped` field and always builds `stopped := false`, and the console only ends a session (which resets it) rather than stopping one, so no profile can reach those theorems yet. See [proofs.md](proofs.md). The oversight half — the agent never editing AgentGuard's own files — is R084 above. |
+| R021 | FLI Index | Internal monitoring and control | **Proved in the model; not yet wired.** `kill_switch` and `stopped_sticky` say that a stopped session runs nothing and never un-stops. But `Wire.decodeSession` rejects a `stopped` field and always builds `stopped := false`, and the console only ends a session (which resets it) rather than stopping one, so no profile can reach those theorems yet. See [proofs.md](proofs.md). The oversight half — the agent not editing AgentGuard's own files through a declared write tool, within the lexical limit noted under R084 — is R084 above. |
 | R073 | CAIS AI Dashboard | Machiavelli: no power-seeking | **Proposal.** A `budget` field on rules (at most one `add_collaborator` per session, say), counted in the session. Statement to review: `BudgetNeverExceeded` — a run that starts within budget stays within budget. As [CONTRIBUTING.md](../CONTRIBUTING.md) requires, it must be reviewed by a person before anyone proves it. |

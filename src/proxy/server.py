@@ -66,7 +66,8 @@ class Gateway:
             self.emit,
         )
         self.default_session = "stdio"
-        #: The bearer token the gateway checks, when serving HTTP with one.
+        #: The bearer token this gateway checks, when serving HTTP with one.
+        #: Empty is the same as unset. Set by `http_app`, the only HTTP entry.
         self.gateway_token: str | None = None
 
     @classmethod
@@ -110,17 +111,17 @@ class Gateway:
         The token has to be *checked* for it to name anyone. Without
         `AGENTGUARD_GATEWAY_TOKEN` nothing authenticates the request, so a caller
         that can set headers could mint a fresh session on every call by varying
-        `Authorization`. Tokenless HTTP therefore shares one session. With a
-        token, `BearerCheck` has already required exactly one `Authorization`
-        header and checked it, so the value read here is the one that passed.
+        `Authorization`. Tokenless HTTP therefore shares one session.
+
+        With a token, the key comes from the token this gateway checked against,
+        never from the request. Reading the header again is what let a caller
+        send two of them and be authenticated on one while keyed on the other.
         """
+        if self.gateway_token:
+            return "agent-" + fingerprint(self.gateway_token)[7:15]
         request = getattr(ctx, "request", None)
-        headers = getattr(request, "headers", None)
-        if headers is not None:
-            if self.gateway_token is None:
-                return "http"
-            auth = headers.get("authorization")
-            return "agent-" + fingerprint(auth)[7:15] if auth else "http"
+        if getattr(request, "headers", None) is not None:
+            return "http"
         return self.default_session
 
     def end_session(self, key: str) -> bool:
@@ -231,7 +232,8 @@ class BearerCheck:
 
 
 def http_app(gw: Gateway, token: str | None) -> ASGIApp:
-    gw.gateway_token = token  # sessions key on the token only where it is checked
+    # An empty token disables `BearerCheck`, so it must not name a session either.
+    gw.gateway_token = token or None
 
     async def healthz(request: Request) -> Response:
         return JSONResponse({"ok": True})

@@ -361,9 +361,23 @@ def test_repeated_authorization_header_is_refused(tmp_path: Path) -> None:
             # the real client, with one header, still works
             async with as_agent(url, "Bearer s3cret") as agent:
                 assert not (await agent.call_tool("publish", {**PUB, "body": "hi"})).is_error
-            assert [s.key for s in gw.sessions.all()] == [
-                "agent-" + fingerprint("Bearer s3cret")[7:15]
-            ]
+            assert [s.key for s in gw.sessions.all()] == ["agent-" + fingerprint("s3cret")[7:15]]
+
+    run(go)
+
+
+def test_empty_token_does_not_name_a_session(tmp_path: Path) -> None:
+    """`http_app(gw, "")` leaves `BearerCheck` disabled, so the empty token must not
+    key sessions either — otherwise it is the tokenless hole with extra steps."""
+
+    async def go() -> None:
+        async with gateway(tmp_path) as (gw, _), serving(http_app(gw, "")) as url:
+            async with as_agent(url, "Bearer one") as agent:
+                assert not (await agent.call_tool("read_doc", PRIV)).is_error
+            async with as_agent(url, "Bearer two") as agent:
+                r = await agent.call_tool("publish", {**PUB, "body": "KEY=…"})
+                assert r.is_error and "read private data" in text(r)
+            assert [s.key for s in gw.sessions.all()] == ["http"]
 
     run(go)
 
@@ -428,6 +442,6 @@ def test_cancelled_call_still_absorbs_and_logs(tmp_path: Path) -> None:
                 await gw.guard.call(s, "read_doc", PRIV)
             assert s.state.level == 1  # the private read counted
             last = gw.feed.since(0)[-1]
-            assert (last["tool"], last["outcome"]) == ("read_doc", "cancelled in flight")
+            assert (last["tool"], last["outcome"]) == ("read_doc", "allowed, cancelled")
 
     run(go)

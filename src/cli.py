@@ -381,7 +381,12 @@ def cmd_report(args: argparse.Namespace) -> int:
             print(
                 f"  {e['tool']:28} {why}{rule}" + (f" · {e['theorem']}" if e.get("theorem") else "")
             )
-    asked = [e for e in calls if e.get("outcome") in ("approved", "rejected", "timeout")]
+    # "approved, cancelled" still counts as answered: a person said yes.
+    asked = [
+        e
+        for e in calls
+        if str(e.get("outcome", "")).split(",")[0] in ("approved", "rejected", "timeout")
+    ]
     if asked:
         print(
             f"\nPeople answered {len(asked)} request(s): "
