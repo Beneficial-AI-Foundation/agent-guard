@@ -418,6 +418,28 @@ def domainPattern : CoveredDomain → String
   | .education => "education*"      | .migration => "migration*"
   | .insurance => "insurance*"      | .profiling => "profiling*"
 
+/-- A real `domain` value for each covered domain. This is what anchors the
+enum: a pattern cannot be pointed at some other domain's rule and still match
+the value it is supposed to cover. -/
+def domainExample : CoveredDomain → String
+  | .financing => "financing"      | .criminal => "criminal"
+  | .legal => "legal"              | .employment => "employment"
+  | .socialScoring => "social_scoring" | .housing => "housing"
+  | .education => "education"      | .migration => "migration"
+  | .insurance => "insurance"      | .profiling => "profiling"
+
+/-- **Each domain's pattern matches that domain.** Remap `domainPattern
+.employment` to `"financing*"` and this fails, whatever the template contains. -/
+theorem domainPattern_matches_example (d : CoveredDomain) :
+    Glob (domainPattern d) (domainExample d) := by
+  cases d <;> decide
+
+/-- **And no pattern matches a different domain's value**, so the ten rules
+cannot collapse into fewer. -/
+theorem domainPattern_not_other (d d' : CoveredDomain) (h : d ≠ d') :
+    ¬ Glob (domainPattern d) (domainExample d') := by
+  cases d <;> cases d' <;> first | exact absurd rfl h | decide
+
 /-- **The ten domains are ten different rules.** Without this, deleting a domain
 from the template and pointing its pattern at a surviving one would still prove
 the theorem below: the deleted domain would borrow another's rule. -/
