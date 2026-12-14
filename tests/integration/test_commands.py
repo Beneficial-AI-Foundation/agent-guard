@@ -147,6 +147,24 @@ def test_report(tmp_path: Path, env: dict[str, str]) -> None:
     assert "People answered 2 request(s)" in r.stdout
 
 
+def test_try_one_call_needs_no_token(tmp_path: Path, env: dict[str, str]) -> None:
+    """`try <call>` decides without contacting anything, so the empty `GITHUB_PAT=`
+    that `init` leaves behind must not stop it. Listing every tool does contact
+    GitHub, so that still asks for the token, before any connection is attempted."""
+    env = {k: v for k, v in env.items() if k != "GITHUB_PAT"}
+    assert run("init", env=env).returncode == 0
+    r = run("try", "push_files owner=o repo=demo-public branch=main", env=env)
+    assert r.returncode == 0, r.stderr
+    assert r.stdout.startswith("DENY") and "deny_rule_always_denies" in r.stdout
+
+    r = run("try", env=env)
+    assert r.returncode == 1 and "Traceback" not in r.stderr, r.stderr
+    assert "GITHUB_PAT is not set" in r.stderr
+
+    r = run("doctor", env=env)
+    assert "GITHUB_PAT is not set" in r.stdout + r.stderr
+
+
 def test_try_lists_capability_rules(tmp_path: Path, env: dict[str, str]) -> None:
     """A rule may select on a capability instead of a tool name, as every rule in
     the frontier-risk template does. Listing shows those rather than crashing on a

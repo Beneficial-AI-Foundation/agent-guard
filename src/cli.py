@@ -223,9 +223,11 @@ def cmd_init(args: argparse.Namespace) -> int:
     from .profile import loader
 
     try:
-        loader.load(dest)
+        missing = loader.load(dest).missing
     except AgentGuardError as e:
-        say(f"Next: fill in {env} ({e})")
+        missing = [str(e)]
+    if missing:
+        say(f"Next: fill in {env} ({missing[0]})")
         return 0
     say("Next: agentguard connect vscode   (or claude-code, cursor)")
     return 0
@@ -471,6 +473,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
         findings.append(Finding("fail", str(e)))
         profile = None
     if profile is not None:
+        findings += [Finding("fail", m) for m in profile.missing]
 
         async def check_rules() -> int:
             async with Worker() as w:

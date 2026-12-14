@@ -70,6 +70,7 @@ class Upstreams:
 
     async def start(self, stack: AsyncExitStack) -> None:
         for cfg in self.servers:
+            cfg.require_secrets()  # only now, when the server is about to be contacted
             try:
                 self._clients[cfg.name] = await stack.enter_async_context(self._factory(cfg))
             except AgentGuardError:
