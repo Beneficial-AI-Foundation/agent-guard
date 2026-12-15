@@ -1,6 +1,8 @@
 name = "guard"
 version = "0.0.1"
-defaultTargets = ["Guard", "guard-worker", "check-axioms"]
+# check-axioms is not here: it has its own `main`, like guard-worker, and VeriLib loads the modules of all
+# default targets into one environment. scripts/check_proofs.sh builds and runs it by name.
+defaultTargets = ["Guard", "guard-worker"]
 
 # No Mathlib: every lemma the decision needs is written and proved here.
 

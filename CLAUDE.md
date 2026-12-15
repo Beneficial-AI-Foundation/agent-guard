@@ -17,6 +17,7 @@ AgentGuard is an MCP gateway: agent → AgentGuard → GitHub MCP server. A Lean
 - `lean/GuardTest/` holds `#guard` examples (glob cases, the six stories); they fail the build if false.
 - Never commit `sorry`, `admit`, `native_decide` or new `axiom`s. `scripts/check_proofs.sh` must pass.
 - No Mathlib.
+- `lean/SPEC/` (the VeriApps Challenge) is generated from `specs.csv` and the Lean sources by `scripts/make_challenge.py`; never edit it by hand. Its `sorry`s stand for the proofs in `Guard`; no Lake library builds it.
 
 ## Commands
 
