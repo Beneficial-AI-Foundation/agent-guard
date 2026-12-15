@@ -1,0 +1,17 @@
+# What VeriLib needs to certify AgentGuard. VeriLib reads this file from the released commit,
+# checks every proof in the Lake project lean/ and issues a certificate for the claims in
+# lean/SPEC/Challenge.lean, which scripts/make_challenge.py writes from specs.csv.
+#
+# There are no downloads yet, so there is no [build] section, no [platform.*] section and no
+# output: the Lean worker alone is not a working gateway, and the gateway is Python.
+
+[app]
+slug = "agent-guard"
+lean_toolchain = "leanprover/lean4:v4.36.0"   # must equal lean/lean-toolchain
+
+# The Lean code the certificate is about: the library Guard (specs, the matcher that runs, the
+# proofs). Main is the root of guard-worker, the program the gateway asks for each decision.
+[lean]
+src_dir = "lean"
+modules = ["Guard"]
+exe_root = "Main"

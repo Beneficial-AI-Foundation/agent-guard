@@ -23,4 +23,5 @@ CI runs the same checks and blocks the merge if any fail. `lake build --wfail` t
 - Each new Python subpackage must be added to `[tool.setuptools] packages` in `pyproject.toml`. A test fails if one is missing.
 - Static tools (mypy, Pylance/pyright) resolve `agentguard` through the `.typing/agentguard → ../src` symlink, because they can't follow setuptools' editable import hook.
 - Lean module files are UpperCamelCase (`Guard/Spec/Rules.lean`), following Lean convention. Python stays lowercase.
+- `specs.csv` lists the claims on AgentGuard's VeriApps certificate: one proved theorem per row, with what it says in plain words. `lean/SPEC/` states the same claims for VeriLib to check, and is generated. After changing `specs.csv`, a claimed theorem's statement, `Spec/Session.lean`, `Spec/Safety.lean` or the frontier-risk rules, run `python3 scripts/make_challenge.py`; a test fails if it is out of date. Leave out theorems that no rule file can reach yet (`kill_switch`, `stopped_sticky`).
 - Lean 4 without Mathlib. Glob matching and argument lookup are written and proved by hand.
