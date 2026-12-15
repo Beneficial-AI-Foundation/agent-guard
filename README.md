@@ -20,8 +20,8 @@ Step by step, including the token's permissions and the prompts to give an agent
 
 | Command | What it does |
 |---|---|
-| `agentguard try "push_files owner=o repo=r branch=main"` | What the rules decide for one call, without an agent |
-| `agentguard try` | Every tool on the server and what the rules say about it |
+| `agentguard try "push_files owner=o repo=r branch=main"` | What the rules decide for one call, without an agent or a token |
+| `agentguard try` | Every tool on the server and what the rules say about it (connects, so needs the token) |
 | `agentguard check` | Validate `rules.yaml` with Lean (also for CI) |
 | `agentguard serve` / `stdio` | Run the gateway over HTTP (:8080/mcp) or stdio, with the console on :7070 |
 | `agentguard report` | Summarise the audit log |

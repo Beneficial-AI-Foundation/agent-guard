@@ -93,8 +93,30 @@ def checkManifest (env : Environment) : Nat × Array String := Id.run do
       bad := bad.push s!"Guard.{s} is a safety spec that --info does not advertise"
   return (advertised.length, bad)
 
+/-- The `Guard` modules this binary was built alongside. Lake puts the binary in
+`.lake/build/bin/` and the `.olean` files in `.lake/build/lib/lean/`, so they
+can be found from the binary's own path. `lake exe` would also set `LEAN_PATH`,
+but the checker shouldn't depend on being started that way. -/
+def buildLib : IO (List System.FilePath) := do
+  let app ← IO.appPath
+  return match app.parent >>= (·.parent) with
+    | some build => [build / "lib" / "lean"]
+    | none => []
+
+open Elab Command in
+/-- Defines `compiledSysroot` as the Lean installation compiling this file. At run
+time `findSysroot` would ask whichever `lean` elan picks in the current directory —
+outside the project that is the default toolchain, whose standard library this
+binary cannot read. -/
+elab "define_compiled_sysroot" : command => do
+  let root ← findSysroot
+  let name := mkIdent `compiledSysroot
+  elabCommand (← `(def $name : System.FilePath := $(Syntax.mkStrLit root.toString)))
+
+define_compiled_sysroot
+
 def main : IO UInt32 := do
-  initSearchPath (← findSysroot)
+  initSearchPath compiledSysroot (← buildLib)
   let env ← importModules #[{ module := `Guard }] {} (trustLevel := 1024)
   let mut checked := 0
   let mut failures : Array (Name × Array Name) := #[]

@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from ..errors import ProfileError
-from .env import load_dotenv, substitute_all
+from .env import load_dotenv, overlay, substitute_all
 
 
 @dataclass(frozen=True)
@@ -23,6 +23,14 @@ class ServerConfig:
     cwd: str | None = None
     url: str | None = None
     headers: dict[str, str] = field(default_factory=dict)
+    #: Secrets this server names that aren't set, as messages. Loading a profile
+    #: doesn't need them; contacting the server does (`require_secrets`).
+    missing: tuple[str, ...] = ()
+
+    def require_secrets(self) -> None:
+        """Raises if this server can't be contacted for want of a secret."""
+        if self.missing:
+            raise ProfileError(self.missing[0])
 
 
 def strip_jsonc(text: str) -> str:
@@ -96,8 +104,11 @@ def server_from(
     merged = dict(env)
     if "envFile" in raw:
         env_file = Path(str(substitute_all(raw["envFile"], env, builtins))).expanduser()
-        merged |= load_dotenv(env_file if env_file.is_absolute() else folder / env_file)
-    r = substitute_all(dict(raw), merged, builtins)
+        merged = overlay(
+            merged, load_dotenv(env_file if env_file.is_absolute() else folder / env_file)
+        )
+    missing: list[str] = []
+    r = substitute_all(dict(raw), merged, builtins, missing)
     kind = r.get("type") or ("stdio" if "command" in r else "http" if "url" in r else None)
     if kind == "stdio":
         if not isinstance(r.get("command"), str):
@@ -109,12 +120,15 @@ def server_from(
             args=[str(a) for a in r.get("args", [])],
             env={k: str(v) for k, v in r.get("env", {}).items()},
             cwd=r.get("cwd"),
+            missing=tuple(missing),
         )
     if kind in ("http", "streamable-http", "streamableHttp"):
         if not isinstance(r.get("url"), str):
             raise ProfileError(f"mcp.json: server {name!r} needs a url")
         headers = {k: str(v) for k, v in r.get("headers", {}).items()}
-        return ServerConfig(name=name, kind="http", url=r["url"], headers=headers)
+        return ServerConfig(
+            name=name, kind="http", url=r["url"], headers=headers, missing=tuple(missing)
+        )
     if kind == "sse":
         raise ProfileError(
             f"mcp.json: server {name!r} uses the old SSE transport; use its HTTP URL"

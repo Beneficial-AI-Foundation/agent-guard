@@ -6,7 +6,7 @@ import pytest
 
 from agentguard.errors import ProfileError, RulesError
 from agentguard.profile import loader, mcp_json, rules
-from agentguard.profile.env import parse_dotenv, substitute
+from agentguard.profile.env import overlay, parse_dotenv, substitute
 
 
 def test_dotenv() -> None:
@@ -119,6 +119,46 @@ def test_load_profile(tmp_path: Path) -> None:
     assert p.policy == {"labels": ["public"], "rules": []}
     with pytest.raises(ProfileError):
         p.server("nope")
+
+
+def test_missing_secret_is_deferred(tmp_path: Path) -> None:
+    """Loading a profile needs no secrets; contacting a server does. `agentguard try
+    <call>` decides without contacting anything, so it must not need a token."""
+    (tmp_path / "mcp.json").write_text(
+        '{"servers": {"github": {"url": "https://x", "headers": '
+        '{"Authorization": "Bearer ${env:TOKEN}"}}}}'
+    )
+    (tmp_path / "rules.yaml").write_text("labels: [public]\nrules: []\n")
+    (tmp_path / ".env").write_text("TOKEN=\n")
+    p = loader.load(tmp_path)
+    assert p.missing == ["${env:TOKEN}: TOKEN is not set (add it to the profile's .env)"]
+    with pytest.raises(ProfileError, match="TOKEN is not set"):
+        p.server("github").require_secrets()
+
+
+def test_empty_dotenv_does_not_hide_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The template ships `GITHUB_PAT=` empty. A token exported in the shell must
+    still be found — and a value actually written in `.env` still wins."""
+    (tmp_path / "mcp.json").write_text(
+        '{"servers": {"github": {"url": "https://x", "headers": '
+        '{"Authorization": "Bearer ${env:TOKEN}"}}}}'
+    )
+    (tmp_path / "rules.yaml").write_text("labels: [public]\nrules: []\n")
+    monkeypatch.setenv("TOKEN", "from-shell")
+    (tmp_path / ".env").write_text("TOKEN=\n")
+    p = loader.load(tmp_path)
+    assert p.missing == []
+    assert p.server("github").headers["Authorization"] == "Bearer from-shell"
+    (tmp_path / ".env").write_text("TOKEN=from-dotenv\n")
+    assert loader.load(tmp_path).server("github").headers["Authorization"] == ("Bearer from-dotenv")
+
+
+def test_overlay() -> None:
+    assert overlay({"A": "env"}, {"A": ""}) == {"A": "env"}  # empty doesn't hide
+    assert overlay({"A": "env"}, {"A": "file"}) == {"A": "file"}  # a real value wins
+    assert overlay({}, {"A": ""}) == {"A": ""}  # nothing to hide: still unset
 
 
 def test_load_profile_missing(tmp_path: Path) -> None:
