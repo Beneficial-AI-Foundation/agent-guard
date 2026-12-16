@@ -436,20 +436,32 @@ def cmd_connect(args: argparse.Namespace) -> int:
         cfg = ConfigFile.read(claude_code.user_config(), claude_code.KEY)
         backups = profile.folder / "disabled-servers.json"
         direct = cfg.direct(profile.servers)
+        entry = agentguard_entry(profile.folder)
+        current = cfg.servers.get(claude_code.ENTRY)
+        same = isinstance(current, dict) and claude_code.same_entry(current, entry)
         if args.dry_run:
-            say(f"Would add agentguard (user scope) and remove {direct or 'nothing'}")
+            what = (
+                "keep agentguard" if same else "replace agentguard" if current else "add agentguard"
+            )
+            say(f"Would {what} (user scope) and remove {direct or 'nothing'}")
             return 0
         if direct:
-            saved = {n: cfg.servers[n] for n in direct}
+            # Add to what earlier runs saved: this file is the only copy of what was removed.
             # The servers' entries can carry tokens in their headers or env.
+            saved = read_saved(backups)
+            saved.update({n: cfg.servers[n] for n in direct})
             oscompat.write_private(backups, json.dumps(saved, indent=2) + "\n")
             for n in direct:
                 claude_code.remove_user(n)
-        claude_code.add_user(agentguard_entry(profile.folder))
-        say(
-            "✓ Claude Code (user scope) now uses AgentGuard"
-            + (f"; removed {', '.join(direct)} (saved to {backups})" if direct else "")
-        )
+        removed = f"; removed {', '.join(direct)} (saved to {backups})" if direct else ""
+        if same:
+            say(f"✓ Claude Code (user scope) already uses AgentGuard with this profile{removed}")
+            return 0
+        if current is not None:
+            claude_code.remove_user(claude_code.ENTRY)
+        claude_code.add_user(entry)
+        replaced = " (replaced the old agentguard entry)" if current is not None else ""
+        say(f"✓ Claude Code (user scope) now uses AgentGuard{replaced}{removed}")
         return 0
     path = mod.workspace_config(workspace) if workspace else mod.user_config()
     cfg = ConfigFile.read(path, mod.KEY)
@@ -468,6 +480,19 @@ def cmd_connect(args: argparse.Namespace) -> int:
         say(f"  Backup: {backup} (comments in the original are kept only there)")
     say("  Reload the window (VS Code: Developer: Reload Window) and run `agentguard doctor`.")
     return 0
+
+
+def read_saved(path: Path) -> dict[str, Any]:
+    """The servers earlier `connect claude-code` runs removed and saved."""
+    if not path.exists():
+        return {}
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as e:
+        raise AgentGuardError(f"{path} is not valid JSON ({e}); fix or move it first") from e
+    if not isinstance(saved, dict):
+        raise AgentGuardError(f"{path} should hold an object of server entries")
+    return saved
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:

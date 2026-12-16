@@ -10,7 +10,10 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from ..errors import AgentGuardError
+
 KEY = "mcpServers"
+ENTRY = "agentguard"
 
 
 def user_config() -> Path:
@@ -26,14 +29,26 @@ def cli() -> str | None:
 
 
 def add_user(entry: dict[str, Any]) -> None:
-    exe = cli()
-    assert exe is not None
-    subprocess.run(  # noqa: S603
-        [exe, "mcp", "add-json", "-s", "user", "agentguard", json.dumps(entry)], check=True
-    )
+    run("mcp", "add-json", "-s", "user", ENTRY, json.dumps(entry))
 
 
 def remove_user(name: str) -> None:
+    run("mcp", "remove", "-s", "user", name)
+
+
+def same_entry(current: dict[str, Any], entry: dict[str, Any]) -> bool:
+    """The registered entry starts the same AgentGuard with the same profile."""
+    return current.get("command") == entry["command"] and list(current.get("args", [])) == list(
+        entry["args"]
+    )
+
+
+def run(*args: str) -> None:
+    """Runs the claude CLI; a failure becomes one line, not a traceback."""
     exe = cli()
-    assert exe is not None
-    subprocess.run([exe, "mcp", "remove", "-s", "user", name], check=True)  # noqa: S603
+    if exe is None:
+        raise AgentGuardError("the claude CLI isn't on PATH")
+    r = subprocess.run([exe, *args], capture_output=True, text=True)  # noqa: S603
+    if r.returncode != 0:
+        why = (r.stderr.strip() or r.stdout.strip() or f"exit {r.returncode}").splitlines()[-1]
+        raise AgentGuardError(f"claude {' '.join(args[:2])} failed: {why}")
