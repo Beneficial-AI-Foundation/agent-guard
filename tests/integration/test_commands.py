@@ -7,10 +7,11 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from ..fixtures import echo_server
+from ..fixtures import echo_server, fake_claude
 from ..private import assert_private
 
 ECHO = Path(echo_server.__file__)
@@ -122,6 +123,64 @@ def test_connect_and_doctor(tmp_path: Path, profile: Path, env: dict[str, str]) 
     after = run("doctor", cwd=ws, env=env)
     assert "uses AgentGuard" in after.stdout and "directly" not in after.stdout
     assert "23 theorems" in after.stdout and "31 rules accepted" in after.stdout
+
+
+@pytest.fixture
+def claude(tmp_path: Path, env: dict[str, str]) -> Path:
+    """A fake `claude` CLI on PATH; returns the ~/.claude.json it edits."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    exe = bin_dir / "claude"
+    exe.write_text(f"#!{sys.executable}\n" + (Path(fake_claude.__file__)).read_text())
+    exe.chmod(0o755)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
+    return Path(env["HOME"]) / ".claude.json"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the fake claude CLI is a script with a #! line")
+def test_connect_claude_code_twice(
+    tmp_path: Path, profile: Path, env: dict[str, str], claude: Path
+) -> None:
+    claude.parent.mkdir(parents=True, exist_ok=True)
+    claude.write_text(json.dumps({"mcpServers": {"github": {"type": "http", "url": GITHUB_URL}}}))
+    saved = profile / "disabled-servers.json"
+
+    def servers() -> dict[str, Any]:
+        return dict(json.loads(claude.read_text())["mcpServers"])
+
+    r = run("connect", "claude-code", env=env)
+    assert r.returncode == 0, r.stderr
+    assert "now uses AgentGuard" in r.stderr and set(servers()) == {"agentguard"}
+    assert set(json.loads(saved.read_text())) == {"github"}
+    assert_private(saved)
+
+    # Again, with the same profile: nothing to do, and no traceback.
+    r = run("connect", "claude-code", env=env)
+    assert r.returncode == 0, r.stderr
+    assert "already uses AgentGuard" in r.stderr and "Traceback" not in r.stderr
+
+    # A new direct server is added to what was saved before, not written over it.
+    data = json.loads(claude.read_text())
+    data["mcpServers"]["github-again"] = {"type": "http", "url": GITHUB_URL}
+    claude.write_text(json.dumps(data))
+    r = run("connect", "claude-code", env=env)
+    assert r.returncode == 0, r.stderr
+    assert set(json.loads(saved.read_text())) == {"github", "github-again"}
+    assert set(servers()) == {"agentguard"}
+
+    # Another profile: the old entry is replaced.
+    other = tmp_path / "other"
+    assert run("init", "--profile", str(other), env=env).returncode == 0
+    r = run("connect", "claude-code", "--profile", str(other), env=env)
+    assert r.returncode == 0, r.stderr
+    assert "replaced the old agentguard entry" in r.stderr
+    assert servers()["agentguard"]["args"][-1] == str(other)
+
+    # Any other failure of the claude CLI: one line, not a traceback.
+    r = run("connect", "claude-code", env={**env, "FAKE_CLAUDE_FAIL": "1"})
+    assert r.returncode == 1
+    assert "claude mcp remove failed: Error: something went wrong" in r.stderr
+    assert "Traceback" not in r.stderr
 
 
 def test_report(tmp_path: Path, env: dict[str, str]) -> None:
