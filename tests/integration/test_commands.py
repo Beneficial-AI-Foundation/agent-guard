@@ -135,7 +135,9 @@ def test_report(tmp_path: Path, env: dict[str, str]) -> None:
             "rule": 31,
             "theorem": "deny_rule_always_denies",
         },
+        {"tool": "push_files", "session": "s", "outcome": "waiting"},
         {"tool": "push_files", "session": "s", "outcome": "rejected"},
+        {"tool": "push_files", "session": "s", "outcome": "waiting"},
         {"tool": "push_files", "session": "s", "outcome": "approved"},
         {"tool": "get_me", "session": "s", "outcome": "allowed"},
     ]
@@ -144,6 +146,7 @@ def test_report(tmp_path: Path, env: dict[str, str]) -> None:
     assert r.returncode == 0
     assert "4 tool calls in 1 session(s)" in r.stdout
     assert "merge_pull_request" in r.stdout and "rule 31" in r.stdout
+    assert "rule rule" not in r.stdout and "waiting" not in r.stdout
     assert "People answered 2 request(s)" in r.stdout
 
 

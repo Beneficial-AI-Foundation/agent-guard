@@ -42,7 +42,7 @@ Step by step, including the token's permissions and the prompts to give an agent
 
 ## Development
 
-Needs [uv](https://docs.astral.sh/uv/) and [elan](https://github.com/leanprover/elan).
+Needs `make`, [uv](https://docs.astral.sh/uv/) and [elan](https://github.com/leanprover/elan).
 
 ```bash
 make check     # proofs + axiom check + ruff + mypy + tests (no credentials needed)

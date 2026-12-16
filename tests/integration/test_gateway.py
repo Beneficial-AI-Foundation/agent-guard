@@ -185,6 +185,7 @@ def test_ask_times_out(tmp_path: Path) -> None:
         async with gateway(tmp_path, timeout=0.2) as (_, agent):
             r = await agent.call_tool("write_doc", {**PUB, "branch": "fix", "path": "secret/x"})
             assert r.is_error and "no one approved" in text(r)
+            assert "within 1 s." in text(r)  # not "1 min" for a 0.2 s timeout
             assert received() == []
 
     run(go)

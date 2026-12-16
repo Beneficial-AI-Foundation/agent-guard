@@ -92,8 +92,10 @@ function renderStatus(s) {
   document.getElementById("status").textContent =
     `${s.servers.join(", ")} · ${s.tools} tools · mode ${s.mode} · rules ${s.policy}`;
   const sessions = document.getElementById("sessions");
-  if (s.sessions.length) {
-    sessions.replaceChildren(el("div", { class: "kv" }, ...s.sessions.map((x) =>
+  // Redraw even when the list is empty, or an ended session stays on screen.
+  sessions.replaceChildren(s.sessions.length === 0
+    ? el("p", { class: "muted" }, "No sessions.")
+    : el("div", { class: "kv" }, ...s.sessions.map((x) =>
       el("div", {},
         el("span", {}, el("code", {}, x.key), ` · ${x.calls} calls`),
         el("span", {},
@@ -101,7 +103,6 @@ function renderStatus(s) {
           el("button", {
             onclick: async () => { await api(`/api/sessions/${x.key}/end`, { method: "POST" }); refresh(); },
           }, "End session"))))));
-  }
   document.getElementById("proofs").replaceChildren(el("div", { class: "kv" },
     el("div", {}, el("span", {}, "Decision worker"), el("code", {}, s.worker)),
     el("div", {}, el("span", {}, `${s.theorems.length} theorems proved in Lean`)),

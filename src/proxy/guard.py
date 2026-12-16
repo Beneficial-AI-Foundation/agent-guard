@@ -131,8 +131,7 @@ class Guard:
         if answer == "rejected":
             return blocked(f"a person rejected {tool}. Ask them what to do instead.")
         if answer == "timeout":
-            minutes = max(1, round(self.approvals.timeout / 60))
-            return blocked(f"no one approved {tool} within {minutes} min.")
+            return blocked(f"no one approved {tool} within {duration(self.approvals.timeout)}.")
         return blocked(self.why_deny(d, tool, s.state))
 
     def why_deny(self, d: Decision, tool: str, state: SessionState) -> str:
@@ -190,6 +189,13 @@ class Guard:
                 "after": after.to_json(),
             }
         )
+
+
+def duration(seconds: float) -> str:
+    """Under a minute in seconds ("45 s"), otherwise in minutes ("5 min")."""
+    if seconds < 60:
+        return f"{max(1, round(seconds))} s"
+    return f"{round(seconds / 60)} min"
 
 
 def absorb(s: SessionState, d: Decision) -> SessionState:
