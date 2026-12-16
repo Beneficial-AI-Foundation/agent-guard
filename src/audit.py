@@ -20,6 +20,8 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from . import oscompat
+
 SCHEMA_VERSION = 1
 
 _SECRET_KEY = re.compile(
@@ -79,7 +81,7 @@ class AuditLog:
         self._lock = threading.Lock()
         if path is not None:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.touch(mode=0o600, exist_ok=True)
+            oscompat.create_private(path)
 
     def write(self, event: dict[str, Any]) -> None:
         if self.path is None:

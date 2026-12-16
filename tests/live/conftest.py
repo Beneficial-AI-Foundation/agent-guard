@@ -18,11 +18,13 @@ from pathlib import Path
 import pytest
 
 OWNER = os.environ.get("AGENTGUARD_LIVE_OWNER", "")
+HERE = Path(__file__).resolve().parent
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
-        if "tests/live" in str(item.fspath):
+        # Compare paths, not strings: on Windows the folder is tests\live.
+        if HERE in item.path.resolve().parents:
             item.add_marker(pytest.mark.live)
             if not OWNER:
                 item.add_marker(pytest.mark.skip(reason="set AGENTGUARD_LIVE_OWNER to run"))
