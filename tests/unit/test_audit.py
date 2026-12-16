@@ -4,6 +4,8 @@ from pathlib import Path
 
 from agentguard.audit import AuditLog, fingerprint_all, redact
 
+from ..private import assert_private
+
 
 def test_assignments_in_free_text_are_redacted() -> None:
     out = redact({"body": "Config: DEPLOY_KEY=fake-3f9a and db_password: hunter2, ok"})
@@ -29,4 +31,4 @@ def test_leak_payloads_are_fingerprinted() -> None:
 def test_audit_file_is_private(tmp_path: Path) -> None:
     log = AuditLog(tmp_path / "audit.jsonl")
     log.write({"a": 1})
-    assert oct((tmp_path / "audit.jsonl").stat().st_mode & 0o777) == "0o600"
+    assert_private(tmp_path / "audit.jsonl")

@@ -42,7 +42,9 @@ Step by step, including the token's permissions and the prompts to give an agent
 
 ## Development
 
-Needs `make`, [uv](https://docs.astral.sh/uv/) and [elan](https://github.com/leanprover/elan).
+Needs `make`, bash, [uv](https://docs.astral.sh/uv/) and [elan](https://github.com/leanprover/elan).
+
+**Systems.** CI runs on Ubuntu (x86-64), and the gateway has also been tested on Linux arm64 and on Windows 11 (Arm64). On Windows, run the scripts in Git Bash (it comes with Git for Windows) and the rest as the `uv run` lines that `make` would run (see the `Makefile`); `agentguard verify` finds Git Bash by itself. On Windows on Arm, use uv's x64 Python (`uv sync --locked --python cpython-3.12-windows-x86_64-none`): a dependency, `cryptography`, publishes Windows wheels for x64 only. Contributors on Windows need symlinks enabled (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
 ```bash
 make check     # proofs + axiom check + ruff + mypy + tests (no credentials needed)

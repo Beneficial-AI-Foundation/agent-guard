@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from ..fixtures import echo_server
+from ..private import assert_private
 
 ECHO = Path(echo_server.__file__)
 GITHUB_URL = "https://api.githubcopilot.com/mcp/"
@@ -56,7 +57,7 @@ def test_init(tmp_path: Path, env: dict[str, str]) -> None:
     assert "GITHUB_PAT is not set" in r.stderr  # the next step is to put a token in .env
     profile = tmp_path / "home" / "github"
     assert {p.name for p in profile.iterdir()} == {"mcp.json", "rules.yaml", ".env.example", ".env"}
-    assert oct((profile / ".env").stat().st_mode & 0o777) == "0o600"
+    assert_private(profile / ".env")
     again = run("init", env=env)
     assert again.returncode == 1 and "already exists" in again.stderr
 

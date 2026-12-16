@@ -19,7 +19,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from . import __version__
+from . import __version__, oscompat
 from .errors import AgentGuardError, RulesError
 from .settings import Mode, Settings, default_profile
 
@@ -196,7 +196,15 @@ def cmd_verify(args: argparse.Namespace) -> int:
             "scripts/check_proofs.sh"
         )
         return 2
-    return subprocess.call([str(script)])  # noqa: S603
+    # Run the script through bash: Windows can't start a .sh file itself.
+    sh = oscompat.bash()
+    if sh is None:
+        hint = (
+            " (on Windows: install Git for Windows, which has Git Bash)" if oscompat.WINDOWS else ""
+        )
+        say(f"verify runs scripts/check_proofs.sh, which needs bash{hint}")
+        return 2
+    return subprocess.call([sh, str(script)])  # noqa: S603
 
 
 # init
@@ -215,7 +223,8 @@ def cmd_init(args: argparse.Namespace) -> int:
     env = dest / ".env"
     if not env.exists():
         shutil.copy2(template / ".env.example", env)
-        env.chmod(0o600)
+        if not oscompat.make_private(env):
+            say(f"⚠ couldn't make {env} readable only by you; check who can read that folder")
     say(f"✓ Created {dest}")
     say("    mcp.json    the servers to guard (paste from VS Code's mcp.json to change them)")
     say("    rules.yaml  what agents may do (docs/rules.md)")
@@ -432,7 +441,8 @@ def cmd_connect(args: argparse.Namespace) -> int:
             return 0
         if direct:
             saved = {n: cfg.servers[n] for n in direct}
-            backups.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+            # The servers' entries can carry tokens in their headers or env.
+            oscompat.write_private(backups, json.dumps(saved, indent=2) + "\n")
             for n in direct:
                 claude_code.remove_user(n)
         claude_code.add_user(agentguard_entry(profile.folder))

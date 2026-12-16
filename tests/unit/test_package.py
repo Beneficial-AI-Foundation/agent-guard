@@ -103,3 +103,15 @@ def test_tool_list_survives_older_protocol_versions() -> None:
     )
     for version in ("2025-11-25", "2026-07-28"):
         serialize_server_result("tools/list", version, dumped)
+
+
+def test_typing_link_is_a_link() -> None:
+    """mypy and pyright find the package through `.typing/agentguard -> ../src`.
+    Git for Windows checks symlinks out as small text files unless they are enabled,
+    and mypy then only says it can't find the package."""
+    link = REPO / ".typing" / "agentguard"
+    assert link.is_dir() and link.resolve() == REPO / "src", (
+        ".typing/agentguard is not a link to src/. On Windows, enable symlinks "
+        "(Developer Mode, then `git config core.symlinks true`) and check the file "
+        "out again: `git checkout -- .typing/agentguard`."
+    )
