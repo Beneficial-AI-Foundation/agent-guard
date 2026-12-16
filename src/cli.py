@@ -366,10 +366,16 @@ def cmd_report(args: argparse.Namespace) -> int:
     if not path.exists():
         raise AgentGuardError(f"{path} not found (nothing has run yet)")
     events = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x.strip()]
-    calls = [e for e in events if e.get("tool")]
+
+    # A call that waited for a person is logged twice: "waiting", then its answer.
+    # Count it once, by its answer.
+    def is_call(e: dict[str, object]) -> bool:
+        return bool(e.get("tool")) and e.get("outcome") != "waiting"
+
+    calls = [e for e in events if is_call(e)]
     if args.last and calls:
         start = max(i for i, e in enumerate(events) if e.get("kind") == "start")
-        calls = [e for e in events[start:] if e.get("tool")]
+        calls = [e for e in events[start:] if is_call(e)]
     outcomes = Counter(e.get("outcome") for e in calls)
     print(f"{path}: {len(calls)} tool calls in {len({e.get('session') for e in calls})} session(s)")
     for outcome, n in outcomes.most_common():
@@ -379,10 +385,10 @@ def cmd_report(args: argparse.Namespace) -> int:
         print("\nBlocked:")
         for e in blocked:
             why = e.get("cause") if e.get("outcome") == "denied" else e.get("outcome")
-            rule = f" rule {e['rule']}" if e.get("rule") else ""
-            print(
-                f"  {e['tool']:28} {why}{rule}" + (f" · {e['theorem']}" if e.get("theorem") else "")
-            )
+            rule = f"rule {e['rule']}" if e.get("rule") else ""
+            # A denial by a rule has cause "rule": say "rule 29", not "rule rule 29".
+            what = rule if why == "rule" and rule else " ".join(x for x in (why, rule) if x)
+            print(f"  {e['tool']:28} {what}" + (f" · {e['theorem']}" if e.get("theorem") else ""))
     # "approved, cancelled" still counts as answered: a person said yes.
     asked = [
         e
