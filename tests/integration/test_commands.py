@@ -100,6 +100,32 @@ def test_try_single_calls(profile: Path, env: dict[str, str]) -> None:
     assert r.stdout.startswith("ASK") and "no_untrusted_steering" in r.stdout
 
 
+def test_try_unknown_level_is_one_line(profile: Path, env: dict[str, str]) -> None:
+    r = run("try", "get_me", "--level", "secret", env=env)
+    assert r.returncode == 1 and r.stdout == ""
+    assert r.stderr == 'error: unknown label "secret" (labels: public, private)\n', r.stderr
+
+
+def test_try_level_with_a_broken_rule_file(tmp_path: Path, env: dict[str, str]) -> None:
+    """--level is checked after Lean accepts the rule file, so a broken `labels:` is
+    reported as such, not as an unknown label or a traceback."""
+    folder = tmp_path / "bad"
+    folder.mkdir()
+    (folder / "mcp.json").write_text(
+        json.dumps({"servers": {"echo": {"command": sys.executable, "args": [str(ECHO)]}}})
+    )
+    for labels, error in (
+        ("lables: [public]", 'unknown key "lables"'),
+        ("labels: [1, 2]", "labels: names must be strings"),
+        ("labels: public", "labels must be a list of names"),
+        ("labels:", "labels must be a list of names"),
+    ):
+        (folder / "rules.yaml").write_text(f"{labels}\nrules: []\n")
+        r = run("try", "echo.read_doc", "--profile", str(folder), "--level", "1", env=env)
+        assert r.returncode == 1 and "Traceback" not in r.stderr, r.stderr
+        assert error in r.stderr and "unknown label" not in r.stderr, r.stderr
+
+
 def test_connect_and_doctor(tmp_path: Path, profile: Path, env: dict[str, str]) -> None:
     ws = tmp_path / "project"
     (ws / ".vscode").mkdir(parents=True)
@@ -114,6 +140,7 @@ def test_connect_and_doctor(tmp_path: Path, profile: Path, env: dict[str, str]) 
 
     r = run("connect", "vscode", "--workspace", str(ws), env=env)
     assert r.returncode == 0, r.stderr
+    assert "Reload the window (VS Code: Developer: Reload Window)" in r.stderr
     data = json.loads(config.read_text())
     assert set(data["servers"]) == {"other", "agentguard"}
     assert data["agentguardDisabled"]["github"]["url"] == GITHUB_URL
@@ -123,6 +150,24 @@ def test_connect_and_doctor(tmp_path: Path, profile: Path, env: dict[str, str]) 
     after = run("doctor", cwd=ws, env=env)
     assert "uses AgentGuard" in after.stdout and "directly" not in after.stdout
     assert "23 theorems" in after.stdout and "31 rules accepted" in after.stdout
+
+
+@pytest.mark.parametrize(
+    ("client", "config", "step"),
+    [
+        ("cursor", ".cursor/mcp.json", "Restart Cursor"),
+        ("claude-code", ".mcp.json", "Restart Claude Code"),
+    ],
+)
+def test_connect_names_the_clients_own_reload(
+    tmp_path: Path, profile: Path, env: dict[str, str], client: str, config: str, step: str
+) -> None:
+    ws = tmp_path / "project"
+    ws.mkdir()
+    r = run("connect", client, "--workspace", str(ws), env=env)
+    assert r.returncode == 0, r.stderr
+    assert (ws / config).exists()
+    assert f"{step} and run `agentguard doctor`." in r.stderr and "VS Code" not in r.stderr
 
 
 @pytest.fixture

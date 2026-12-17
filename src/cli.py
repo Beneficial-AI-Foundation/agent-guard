@@ -294,17 +294,25 @@ def cmd_try(args: argparse.Namespace) -> int:
     from .profile import loader
 
     profile = loader.load(profile_dir(args.profile))
-    labels: list[str] = list(profile.policy.get("labels", []))
+
+    def session_level() -> int:
+        """`--level` as an index into the labels. Called once Lean has accepted the rule
+        file, so a broken `labels:` is reported as such, not as an unknown label."""
+        labels: list[str] = profile.policy["labels"]
+        if not args.level:
+            return 0
+        if args.level not in labels:
+            raise AgentGuardError(f'unknown label "{args.level}" (labels: {", ".join(labels)})')
+        return labels.index(args.level)
 
     async def decide(call: str) -> int:
         tool, call_args = parse_call(call)
         server, _, name = tool.replace("__", ".").rpartition(".")
         if not server:
             server = profile.servers[0].name
-        level = labels.index(args.level) if args.level else 0
-        session = SessionState(level=level, tainted=args.tainted)
         async with Worker() as w:
             await w.load(profile.policy)
+            session = SessionState(level=session_level(), tainted=args.tainted)
             d = await w.step(session, {"server": server, "tool": name, "arguments": call_args})
         rule = f"rule {d.rule}" if d.rule else "no rule"
         why = {
@@ -335,6 +343,7 @@ def cmd_try(args: argparse.Namespace) -> int:
             # policy the worker would refuse. `decide` goes through it already.
             async with Worker() as w:
                 await w.load(profile.policy)
+            session_level()  # the listing ignores --level, but an unknown one is still an error
             up = Upstreams(profile.servers)
             await up.start(stack)
             rules = profile.policy.get("rules", [])
@@ -478,7 +487,7 @@ def cmd_connect(args: argparse.Namespace) -> int:
         )
     if backup:
         say(f"  Backup: {backup} (comments in the original are kept only there)")
-    say("  Reload the window (VS Code: Developer: Reload Window) and run `agentguard doctor`.")
+    say(f"  {mod.RELOAD} and run `agentguard doctor`.")
     return 0
 
 

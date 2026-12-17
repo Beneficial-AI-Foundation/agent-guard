@@ -14,6 +14,8 @@ from ..errors import AgentGuardError
 
 KEY = "mcpServers"
 ENTRY = "agentguard"
+#: What `connect` tells the person to do so the client reads the new config.
+RELOAD = "Restart Claude Code"
 
 
 def user_config() -> Path:

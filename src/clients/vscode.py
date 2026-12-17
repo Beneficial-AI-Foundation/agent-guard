@@ -20,3 +20,5 @@ def workspace_config(folder: Path) -> Path:
 
 
 KEY = "servers"
+#: What `connect` tells the person to do so the client reads the new config.
+RELOAD = "Reload the window (VS Code: Developer: Reload Window)"
