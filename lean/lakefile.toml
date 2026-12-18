@@ -1,5 +1,5 @@
 name = "guard"
-version = "0.0.1"
+version = "0.0.2"
 # check-axioms is not here: it has its own `main`, like guard-worker, and VeriLib loads the modules of all
 # default targets into one environment. scripts/check_proofs.sh builds and runs it by name.
 defaultTargets = ["Guard", "guard-worker"]

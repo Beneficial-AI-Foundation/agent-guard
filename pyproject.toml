@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentguard"
-version = "0.0.1"
+version = "0.0.2"
 description = "An MCP gateway whose allow / ask / deny decisions are proved in Lean 4."
 readme = "README.md"
 requires-python = ">=3.12"

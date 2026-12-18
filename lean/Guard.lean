@@ -23,7 +23,7 @@ The proved decision behind AgentGuard.
 namespace Guard
 
 /-- Version of the decision core, reported by `guard-worker --info`. -/
-def version : String := "0.0.1"
+def version : String := "0.0.2"
 
 /-- Names of the proved safety theorems, reported by `guard-worker --info`. -/
 def theorems : List String :=
