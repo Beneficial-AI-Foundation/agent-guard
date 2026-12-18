@@ -14,3 +14,5 @@ def workspace_config(folder: Path) -> Path:
 
 
 KEY = "mcpServers"
+#: What `connect` tells the person to do so the client reads the new config.
+RELOAD = "Restart Cursor"

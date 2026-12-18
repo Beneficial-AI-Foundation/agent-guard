@@ -40,7 +40,10 @@ def to_json(text: str, source: str = "rules.yaml") -> dict[str, Any]:
     except yaml.YAMLError as e:
         raise RulesError(f"{source} is not valid YAML", [str(e)]) from e
     if not isinstance(data, dict):
-        raise RulesError(f"{source} must be a mapping with labels, repos and rules")
+        raise RulesError(
+            f"{source} must be a mapping with labels and rules "
+            "(and optionally servers, resources, version)"
+        )
     try:
         json.dumps(data)
     except TypeError as e:  # dates and other non-JSON YAML types

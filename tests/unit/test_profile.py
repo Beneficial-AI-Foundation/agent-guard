@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -7,6 +9,8 @@ import pytest
 from agentguard.errors import ProfileError, RulesError
 from agentguard.profile import loader, mcp_json, rules
 from agentguard.profile.env import overlay, parse_dotenv, substitute
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_dotenv() -> None:
@@ -105,6 +109,16 @@ def test_rules_yaml_duplicate_key() -> None:
 def test_rules_yaml_not_mapping() -> None:
     with pytest.raises(RulesError, match="mapping"):
         rules.to_json("- a\n- b\n")
+
+
+@pytest.mark.parametrize("text", ["", "- a\n", "just text\n"])
+def test_not_mapping_names_only_allowed_keys(text: str) -> None:
+    """The message names the keys the schema allows, and no others (an empty file too)."""
+    schema = json.loads((ROOT / "schema" / "rules.schema.json").read_text())
+    with pytest.raises(RulesError, match="must be a mapping") as e:
+        rules.to_json(text)
+    named = set(re.findall(r"[a-z]+", str(e.value).split("mapping with", 1)[1]))
+    assert named - {"and", "optionally"} == set(schema["properties"])
 
 
 def test_load_profile(tmp_path: Path) -> None:
